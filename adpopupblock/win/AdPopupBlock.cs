@@ -17,14 +17,14 @@ using Microsoft.Win32;
 [assembly: System.Reflection.AssemblyTitle("광고창 차단")]
 [assembly: System.Reflection.AssemblyProduct("AdPopupBlock")]
 [assembly: System.Reflection.AssemblyCompany("ADEF 영상팀")]
-[assembly: System.Reflection.AssemblyVersion("1.1.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.1.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.2.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.2.0.0")]
 
 namespace AdPopupBlock
 {
     static class Program
     {
-        public const string AppVersion = "1.1.0";
+        public const string AppVersion = "1.2.0";
         public const string TaskName = "AdPopupBlock";
         const string MutexName = "Local\\AdPopupBlock.Running";
         public const string QuitEventName = "Local\\AdPopupBlock.Quit";
@@ -348,8 +348,8 @@ namespace AdPopupBlock
             tickCount++;
             try { if (Settings.Get("Sandoll")) SandollTick(); } catch (Exception ex) { LogOnce("sandoll", ex); }
             try { kakao.Tick(Settings.Get("KakaoTalk")); } catch (Exception ex) { LogOnce("kakao", ex); }
-            // 디자인210 날짜는 2초마다, 네이트온 파일은 30초마다 확인(둘 다 가볍다)
-            if (tickCount % 5 == 1) { try { if (Settings.Get("Design210")) Design210.EnsureToday(dryRun); } catch (Exception ex) { LogOnce("d210", ex); } }
+            try { if (Settings.Get("Design210")) Design210.Tick(dryRun); } catch (Exception ex) { LogOnce("d210", ex); }
+            // 네이트온 파일은 30초마다 확인(가볍다)
             if (tickCount % 75 == 1) { try { if (Settings.Get("Nateon")) Nateon.Ensure(dryRun); } catch (Exception ex) { LogOnce("nateon", ex); } }
         }
 
@@ -618,52 +618,69 @@ namespace AdPopupBlock
         }
     }
 
-    // 디자인210 FontManager: Conf.ini 의 [POPUP] DATE 가 오늘(yyyyMMdd)과 "정확히 같을 때만" 팝업을 건너뛴다
-    // (CommUI.FormMain.ShowMain 이 String.op_Inequality 로 비교 — 2026-11-18 IL 확인, 미래 날짜는 통하지 않는다).
-    // 그래서 날짜를 늘 오늘로 맞춰 둔다. Conf.ini 는 Program Files 안이라 관리자 권한이 필요하다.
+    // 디자인210 FontManager: 시작할 때 광고창(452x530, 메인 창이 소유한 제목 없는 WinForms 창,
+    // 아래에 "하루 동안 보지 않기 X" 글자)을 띄운다(2026-11-29 집 PC 실측).
+    // 1.1.0 까지는 Conf.ini [POPUP] DATE 를 오늘로 맞춰 광고창 자체를 건너뛰게 했는데, 그러면 디자인210 이
+    // 시작 3~5초 만에 로그인·목록 조회를 하다 가끔 실패해 「로그인 정보를 조회하지 못 했습니다」 창이 떴다
+    // (집 PC 오류 기록: 설치 전 8개월 0건 → 설치 후 6건, 광고창이 뜬 부팅은 0건).
+    // → 날짜는 건드리지 않고, 광고창이 뜨면 바로 숨겼다가 CloseDelay 뒤에 닫는다(광고창이 떠 있던 것과 같은 흐름).
     static class Design210
     {
-        static string cachedIni;
-        static DateTime cachedAt;
+        const int CloseDelaySec = 20;
+        static readonly Dictionary<IntPtr, DateTime> hidden = new Dictionary<IntPtr, DateTime>();
+        static readonly Dictionary<IntPtr, DateTime> closeSent = new Dictionary<IntPtr, DateTime>();
+        static readonly HashSet<IntPtr> givenUp = new HashSet<IntPtr>();
 
-        public static void EnsureToday(bool dryRun)
+        public static void Tick(bool dryRun)
         {
-            string ini = FindIni();
-            if (ini == null) return;
-            string today = DateTime.Now.ToString("yyyyMMdd");
-            StringBuilder sb = new StringBuilder(64);
-            Native.GetPrivateProfileString("POPUP", "DATE", "", sb, sb.Capacity, ini);
-            if (sb.ToString() == today) return;
-            if (!dryRun && !Native.WritePrivateProfileString("POPUP", "DATE", today, ini))
-                throw new Exception("Conf.ini 쓰기 실패(" + Marshal.GetLastWin32Error() + ") — 관리자 권한으로 실행됐는지 확인");
-            Log.Write("디자인210 팝업 날짜를 오늘로 맞춤: " + sb + " → " + today + (dryRun ? " (dry-run)" : ""));
+            // 숨겨 둔 창 처리(숨긴 창은 IsWindowVisible 이 false 라 아래 찾기에 안 걸린다)
+            foreach (IntPtr h in new List<IntPtr>(hidden.Keys))
+            {
+                if (!Native.IsWindow(h)) { hidden.Remove(h); closeSent.Remove(h); continue; }
+                DateTime sent;
+                if (closeSent.TryGetValue(h, out sent))
+                {
+                    if ((DateTime.Now - sent).TotalSeconds < 3) continue;
+                    // 닫기 요청이 거부되면 숨긴 채로 두지 않는다(디자인210 이 광고창 뒤에서 멈춰 보일 수 있다) → 다시 보여 사용자가 닫게.
+                    // 숨긴 WinForms 창의 단추는 BM_CLICK·마우스 메시지로도 안 눌렸다(가짜 창 시험, 11-29).
+                    Log.Write("디자인210 광고창: 닫기 요청이 거부돼 다시 보이게 함(사용자가 닫기)");
+                    if (!dryRun) Native.ShowWindow(h, 4 /*SW_SHOWNOACTIVATE*/);
+                    hidden.Remove(h); closeSent.Remove(h); givenUp.Add(h);
+                    continue;
+                }
+                if ((DateTime.Now - hidden[h]).TotalSeconds < CloseDelaySec) continue;
+                Log.Write("디자인210 광고창 닫음" + (dryRun ? " (dry-run)" : ""));
+                if (!dryRun) Native.PostMessage(h, 0x0010 /*WM_CLOSE*/, IntPtr.Zero, IntPtr.Zero);
+                closeSent[h] = DateTime.Now;
+            }
+            foreach (IntPtr h in new List<IntPtr>(givenUp)) if (!Native.IsWindow(h)) givenUp.Remove(h);
+
+            int[] pids = Native.PidsOf("Design210FontManager");
+            if (pids.Length == 0) return;
+            foreach (IntPtr h in Native.TopWindows())
+            {
+                if (hidden.ContainsKey(h) || givenUp.Contains(h)) continue;
+                uint pid;
+                Native.GetWindowThreadProcessId(h, out pid);
+                if (Array.IndexOf(pids, (int)pid) < 0) continue;
+                if (!Native.IsWindowVisible(h)) continue;
+                if (Native.GetWindow(h, 4 /*GW_OWNER*/) == IntPtr.Zero) continue;   // 광고창은 메인 창이 소유한다
+                if (!HasDontShowLabel(h)) continue;
+                Log.Write("디자인210 광고창 숨김 " + Native.ClassOf(h) + " " + Native.SizeOf(h) + " — " + CloseDelaySec + "초 뒤 닫음" + (dryRun ? " (dry-run)" : ""));
+                if (!dryRun) Native.ShowWindow(h, 0 /*SW_HIDE*/);
+                hidden[h] = DateTime.Now;
+            }
         }
 
-        static string FindIni()
+        static bool HasDontShowLabel(IntPtr h)
         {
-            if (cachedIni != null && (DateTime.Now - cachedAt).TotalMinutes < 10) return cachedIni;
-            cachedAt = DateTime.Now;
-            List<string> dirs = new List<string>();
-            foreach (string sub in new string[] { "SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Run", "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run" })
+            bool found = false;
+            Native.EnumChildWindows(h, delegate (IntPtr c, IntPtr l)
             {
-                using (RegistryKey k = Registry.LocalMachine.OpenSubKey(sub))
-                {
-                    object v = k == null ? null : k.GetValue("FontManager.exe");
-                    if (v != null) { try { dirs.Add(Path.GetDirectoryName(v.ToString().Trim('"'))); } catch { } }
-                }
-            }
-            string pf86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
-            string pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
-            dirs.Add(Path.Combine(pf86, "Design210 FontManager"));
-            dirs.Add(Path.Combine(pf, "Design210 FontManager"));
-            foreach (string d in dirs)
-            {
-                if (string.IsNullOrEmpty(d)) continue;
-                string ini = Path.Combine(d, "System\\Conf.ini");
-                if (File.Exists(ini)) { cachedIni = ini; return ini; }
-            }
-            cachedIni = null;
-            return null;
+                if (Native.TitleOf(c).Replace(" ", "").Contains("보지않기")) { found = true; return false; }
+                return true;
+            }, IntPtr.Zero);
+            return found;
         }
     }
 
@@ -783,6 +800,7 @@ namespace AdPopupBlock
         [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
         [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
         [DllImport("user32.dll")] public static extern IntPtr GetParent(IntPtr h);
+        [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr h, uint cmd);
         [DllImport("user32.dll")] public static extern bool EnumThreadWindows(uint tid, EnumProc cb, IntPtr l);
         [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr h, int cmd);
         [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);

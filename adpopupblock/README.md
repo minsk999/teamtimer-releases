@@ -30,7 +30,7 @@
 ### 대상별 원리 (2026-11-18 실측)
 | 대상 | 광고가 뜨는 방식 | 막는 방법 |
 |---|---|---|
-| 디자인210 FontManager | `System\Conf.ini` `[POPUP] DATE` 가 오늘(`yyyyMMdd`)과 **같지 않으면** 팝업(`CommUI.FormMain.ShowMain` 이 `String.op_Inequality` 로 비교 — ConfuserEx 난독화 IL 에서 확인). 「하루 동안 보지 않기」가 오늘 날짜를 쓴다. **미래 날짜는 안 통한다.** | 2초마다 DATE 를 오늘로 맞춘다(같으면 안 씀). 어제 날짜 → 팝업, 오늘 날짜 → 팝업 없음을 대조 시험으로 확인. |
+| 디자인210 FontManager | `System\Conf.ini` `[POPUP] DATE` 가 오늘(`yyyyMMdd`)과 **같지 않으면** 시작할 때 광고창(메인 창이 소유한 제목 없는 WinForms 창 452x530, 제목 줄 X 단추 + 아래 「하루 동안 보지 않기 X」 글자, 2026-11-29 실측). | **1.2.0: 광고창이 뜨면 바로 숨기고 20초 뒤 닫는다**(WM_CLOSE, 거부되면 다시 보이게 해 사용자가 닫게). 날짜는 건드리지 않는다. ⚠️ 1.1.0 까지는 2초마다 DATE 를 오늘로 맞춰 광고창을 건너뛰게 했는데, 그러면 디자인210 이 시작 3~5초 만에 서버 조회를 하다 가끔 실패해 「로그인 정보를/보유 목록 정보를 조회하지 못 했습니다」 창이 떴다(집 PC `%LOCALAPPDATA%\Design210 FontManager\Log\LogData.log*` — 설치 전 03-05~11-18 오류 0건, 설치 후 11-19~11-29 6건, 광고창이 그대로 뜬 11-29 20:14 부팅은 0건). 가짜 광고창으로 숨김·닫기·거부 시 다시 보이기 시험함, 실제 광고창으로는 집 PC 실사용 대기. |
 | 산돌구름 | Flutter 앱. 광고·공지는 내장 WebView2 로 `https://www.sandollcloud.com/sandollcloudagent/pop?msg_id=…` 를 연다. WebView2 는 **이 팝업에만** 쓰인다(앱 코드·방문 기록 확인). | 0.4초마다 `SandollCloud.exe` 의 보이는 최상위 창 중 Flutter 본창(`FLUTTER_RUNNER*`)이 아니고 WebView2 자식(`Chrome_WidgetWin*`/`Chrome_RenderWidgetHostHWND`)을 품은 창에 `WM_CLOSE`, 0.8초 뒤에도 있으면 숨김. 본창 안에서 웹뷰가 보이면 닫지 않고 기록만. ⚠️ 실제 팝업으로는 **아직 미검증**(재현 못 함) — 같은 이름의 가짜 창으로만 확인. |
 | 네이트온 | 로그인 때 `networkad.nate.com` 에서 `ad_login_popup.xml`(로그인 팝업)·`ad_login7.xml`(토스트)·`ad_polling7.xml`(정각 광고)을 `%LOCALAPPDATA%\SK Communications\NATEON5\Temp` 에 받아 띄운다. 받기·읽기에 실패하면 건너뛴다(`FAILED: InitAdLogin()` 등 문자열). | 30초마다 `NATEON*\Temp` 의 `ad_login_popup.xml`·`login7.xml`·`polling7.xml` 을 빈 XML + 읽기 전용으로 유지. 끄면 파일을 풀어 지운다. ⚠️ 광고가 걸린 날 **아직 미검증**. |
 
