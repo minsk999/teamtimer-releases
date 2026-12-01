@@ -1,5 +1,21 @@
 // ============================================================
-//  Google Apps Script v71  (7칸 구조
+//  Google Apps Script v72  (7칸 구조
+//  - v72: 2026-12-01 딸깍 세션. ★팀원 명단 정본을 나스갤러리로(사용자 지시 — 여러 사내 도구의 명단을 한 곳에서 관리).
+//         ① 명단 = 나스갤러리 실명 명단(workers-feed.json, 머리글 X-Feed-Key) 중 재직자(left:false)를 그 순서대로.
+//            열쇠는 스크립트 속성 GALLERY_FEED_KEY 에만 둔다(코드·저장소에 적지 않는다). 열쇠가 없으면 바깥에 묻지 않는다.
+//         ② **정기적으로 묻지 않는다**(사용자 — 「편집하는 순간만 반영」). 나스갤러리가 명단을 저장할 때 action=rosterChanged
+//            신호를 보내면 그때 받아 스크립트 속성 galleryRoster 에 보관하고, 평소엔 그것만 쓴다(처음 한 번은 보관본이 없어 묻는다).
+//            신호엔 명단이 없고 응답에도 이름이 없다(인원수만) — 흉내 내도 명단을 못 바꾼다. 1분에 한 번만 바로 받는다.
+//            못 받으면(열쇠 없음·NAS 꺼짐·404·형식 오류) 받아 둔 명단(오래됐어도) → 🤖자동화 A열 → 자동 감지 → 내장 목록.
+//            실패는 5분 표시 — NAS 가 꺼져 있을 때 요청마다 기다리지 않게. 신호가 빠졌을 때 손으로 반영 = clearMemberCache().
+//            묻기 직전에 「조회 중」(90초)을 먼저 남긴다 — UrlFetch 엔 시간 제한이 없어 NAS 가 매달리면 수십 초 걸리는데,
+//            그사이 들어온 요청이 같이 기다리지 않고 받아 둔 명단(없으면 A열)으로 바로 간다(반박 검수에서 찾은 것).
+//            바깥 요청은 쓰기 락보다 앞(ensureMembers)과 members 에서만 일어난다(락 안에서는 이미 채워진 명단을 쓴다).
+//         ③ 업무현황에 이름 행이 있어야 쓰는 건 그대로(detectStartCol). 명단 응답 source 가 "gallery" 면 나스갤러리에서 온 것.
+//         ④ clearMemberCache() 가 나스갤러리도 다음 요청 때 다시 묻게 한다(받아 둔 명단은 남김). 편집기 확인용 testGalleryFeed() 추가(열쇠는 찍지 않음).
+//         ⑤ ★UrlFetchApp 을 처음 쓰므로 배포 전에 편집기에서 testGalleryFeed 를 한 번 실행해 「외부 서비스 연결」 권한을 승인할 것.
+//         ⑥ LATEST_TTALKAK_VER 1.8.18 → 1.8.20.
+//  (구) v71  (7칸 구조
 //  - v71: 2026-11-29 딸깍 세션(6차 점검 — 전문가 8명 + 반박 재현).
 //         ① insert 목적지 가드 확대 — 예전엔 제목·요청글 수식·📌▼ 만 봐서, 마지막 작업 바로 아래 줄에 제목 없이
 //            메모·마감·기획안만 적혀 있으면 조용히 덮어썼다. 이제 요청글~진행상황 칸의 값·수식이 하나라도 있으면 멈춘다.
@@ -271,7 +287,7 @@ var CHECK_FONT_COLOR = "#434343";
 
 // ── 딸깍 확장 버전 알림 (v57) ───────────────────────────────
 // 딸깍을 새 버전으로 배포하면 이 값을 같이 올린다.
-var LATEST_TTALKAK_VER = "1.8.18";
+var LATEST_TTALKAK_VER = "1.8.20";
 // 알림에 덧붙일 안내 (빈 문자열이면 "새 버전이 있어요"만 뜬다)
 var UPDATE_MSG = "— 받은 zip 을 기존 폴더에 덮어쓰고 chrome://extensions 에서 ↻, 인트라넷 탭은 F5 해 주세요";
 
@@ -386,6 +402,99 @@ function readMemberNamesFromConfig() {
   return names;
 }
 
+// ── v72 나스갤러리 팀원 명단 ─────────────────────────────────
+// 명단 정본은 나스갤러리 설정 「작업자 이니셜」(관리자가 고친다). 실명은 열쇠가 있어야 준다.
+var GALLERY_FEED_URL  = "https://crnas.adef.co.kr:8444/vendor/workers-feed.json";
+var GALLERY_KEY_PROP  = "GALLERY_FEED_KEY";      // 스크립트 속성 이름 — 값(열쇠)은 코드에 적지 않는다
+var GALLERY_SAVED_PROP = "galleryRoster";        // 스크립트 속성 — 받은 명단 {names, at, status} (캐시는 최대 6시간이라 속성에 둔다)
+var ROSTER_PING_KEY   = "roster_ping_v1";      // rosterChanged 신호 1분 제한
+var GALLERY_CACHE_KEY = "gallery_roster_v1";     // 「조회 중」·최근 실패 표시만
+var GALLERY_FAIL_SEC  = 300;   // 실패 5분 — 그동안은 바깥에 묻지 않고 받아 둔 명단(없으면 자동화 A열)으로
+var GALLERY_BUSY_SEC  = 90;    // 묻는 동안의 「조회 중」 표시 — 다른 요청이 같이 기다리지 않게
+var ROSTER_SOURCE     = "";    // ensureMembers 가 채움 — "gallery" / "config" / "scan" / "fallback"
+
+// 응답 본문 → 재직자 이름 배열(없으면 null). 이름 모양이 아닌 것·퇴사·중복은 뺀다.
+// left 가 정확히 false 인 사람만 — 형식이 바뀌어 left 가 사라지면 전원 빠져 null → 자동화 A열로 간다(퇴사자가 섞이는 것보다 낫다).
+function parseGalleryRoster(text) {
+  var o = JSON.parse(text);
+  if (!o || Object.prototype.toString.call(o.workers) !== "[object Array]") return null;
+  var names = [], seen = {};
+  for (var i = 0; i < o.workers.length; i++) {
+    var w = o.workers[i];
+    if (!w || w.left !== false) continue;
+    var n = hangulOnly(w.name);
+    if (!isPersonName(n) || NAME_EXCLUDE.indexOf(n) !== -1 || seen[n]) continue;
+    seen[n] = 1;
+    names.push(n);
+  }
+  return names.length ? names : null;
+}
+
+// 받아 둔 명단 {names, at, status} — 없으면 null
+function gallerySaved() {
+  try { var s = PropertiesService.getScriptProperties().getProperty(GALLERY_SAVED_PROP); return s ? JSON.parse(s) : null; }
+  catch (e) { return null; }
+}
+// 나스갤러리에서 재직자 이름을 받는다. ★정기적으로 묻지 않는다(사용자) — 받아 둔 명단이 있으면 그것만 쓰고,
+// 묻는 건 ①받아 둔 명단이 없을 때 ②나스갤러리가 명단을 저장하며 rosterChanged 신호를 보냈을 때 ③clearMemberCache 뿐.
+// 묻다가 실패하면 받아 둔 명단, 그것도 없으면 null(호출한 쪽이 자동화 A열로 간다).
+function readMemberNamesFromGallery() {
+  var cache = CacheService.getScriptCache();
+  var saved = gallerySaved();
+  var last = saved && saved.names && saved.names.length ? saved.names : null;
+  if (last && saved.at) return last;          // at 이 0 = 신호·clearMemberCache 로 「다시 묻기」 표시된 것
+  try { if (cache.get(GALLERY_CACHE_KEY)) return last; } catch (e0) {}   // 지금 묻는 중이거나 5분 안에 실패했다 — 다시 묻지 않는다
+  var key = null;
+  try { key = PropertiesService.getScriptProperties().getProperty(GALLERY_KEY_PROP); } catch (e1) {}
+  if (!key) return last;                      // 열쇠가 없으면 묻지 않는다
+  // ★묻기 전에 「조회 중」을 먼저 남긴다 — UrlFetch 엔 시간 제한이 없어 NAS 가 응답 없이 매달리면 수십 초 걸린다.
+  //   표시가 없으면 그사이 들어온 요청이 전부 따로 물으며 같이 기다렸다(타이머 20초·딸깍 28초 시간 초과, v72 검수)
+  try { cache.put(GALLERY_CACHE_KEY, JSON.stringify({ status: "조회 중" }), GALLERY_BUSY_SEC); } catch (e5) {}
+  var names = null, status = "";
+  try {
+    var res = UrlFetchApp.fetch(GALLERY_FEED_URL, {
+      method: "get", headers: { "X-Feed-Key": key }, muteHttpExceptions: true, followRedirects: false
+    });
+    status = String(res.getResponseCode());
+    if (status === "200") names = parseGalleryRoster(res.getContentText());
+    if (status === "200" && !names) status = "200-형식";
+  } catch (e2) { status = "오류: " + (e2 && e2.message ? e2.message : e2); }
+  try {
+    if (names) {
+      PropertiesService.getScriptProperties().setProperty(GALLERY_SAVED_PROP,
+        JSON.stringify({ names: names, at: new Date().getTime(), status: status }));
+      cache.remove(GALLERY_CACHE_KEY);
+    } else {
+      cache.put(GALLERY_CACHE_KEY, JSON.stringify({ status: status + (last ? " · 받아 둔 명단 사용" : "") }), GALLERY_FAIL_SEC);
+    }
+  } catch (e3) {}
+  return names || last;
+}
+
+// v72: 나스갤러리가 작업자 명단을 저장할 때 보내는 신호(GET/POST action=rosterChanged). 신호엔 명단이 없다 —
+// 서버가 열쇠로 직접 받아 온다. 그래서 누가 신호를 흉내 내도 명단을 바꿀 수 없고, 응답에도 이름을 싣지 않는다(인원수만).
+// 1분에 한 번만 바로 받는다. 그 안에 또 오면 「다시 묻기」 표시만 해 두고 다음 요청 때 받는다(바뀐 것을 놓치지 않게).
+function rosterChanged() {
+  var cache = CacheService.getScriptCache(), throttled = false;
+  try { throttled = !!cache.get(ROSTER_PING_KEY); if (!throttled) cache.put(ROSTER_PING_KEY, "1", 60); } catch (e0) {}
+  galleryExpire();
+  try { cache.remove(MEMBER_CACHE_KEY); } catch (e1) {}
+  if (throttled) return respond({ ok: true, queued: true });
+  try { cache.remove(GALLERY_CACHE_KEY); } catch (e2) {}
+  var names = readMemberNamesFromGallery(), s = gallerySaved();
+  return respond({ ok: !!(s && s.at), count: names ? names.length : 0 });
+}
+
+// 명단 하나를 고른다 — 나스갤러리 → 🤖자동화 A열. { names, source }
+function readRosterNames() {
+  var g = null;
+  try { g = readMemberNamesFromGallery(); } catch (e) { g = null; }
+  if (g && g.length) return { names: g, source: "gallery" };
+  var c = null;
+  try { c = readMemberNamesFromConfig(); } catch (e2) { c = null; }
+  return { names: c, source: "config" };
+}
+
 // 이 줄이 '이름 행 형태'인가 — 작업 행/관리항목 행/구분선을 배제
 // (제목 열에는 작업 제목이 들어있어 사람 이름이 섞여 있을 수 있으므로 반드시 걸러야 함)
 function isNameRowShape(allData, formulas, r, base) {
@@ -439,21 +548,21 @@ function ensureMembers(sheet) {
     if (cached) {
       var o = JSON.parse(cached);
       if (o && o.order && o.order.length) {
-        ALL_MEMBERS = o.order; MEMBER_COLS = o.cols; MEMBER_WARN = o.warn || [];
+        ALL_MEMBERS = o.order; MEMBER_COLS = o.cols; MEMBER_WARN = o.warn || []; ROSTER_SOURCE = o.source || "";
         return;
       }
     }
   } catch (e) { /* 캐시 없으면 그냥 진행 */ }
 
   var order = [], cols = {}, warn = [];
-  var names = null;
-  try { names = readMemberNamesFromConfig(); } catch (e1) { names = null; }
+  var roster = readRosterNames();               // v72: 나스갤러리 → 자동화 A열
+  var names = roster.names, source = roster.source;
 
   try {
     var g = readGrid(sheet);          // v54: 요청당 1회만 읽는다 (READ_ROWS 도 여기서 확정)
     var data = g.data, forms = g.forms;
 
-    // ② 자동화 시트 명단 기준 (순서도 그대로 사용)
+    // ② 명단(나스갤러리 또는 자동화 시트) 기준 — 순서도 그대로 사용
     if (names && names.length) {
       for (var i = 0; i < names.length; i++) {
         var sc = detectStartCol(data, forms, names[i]);
@@ -466,7 +575,7 @@ function ensureMembers(sheet) {
     if (!order.length) {
       var found = discoverMembers(data, forms);
       for (var j = 0; j < found.length; j++) { order.push(found[j].name); cols[found[j].name] = found[j].startCol; }
-      if (order.length) warn.push("자동화 시트를 읽지 못해 업무현황 시트 자동 감지로 대체함");
+      if (order.length) { warn.push("명단을 읽지 못해 업무현황 시트 자동 감지로 대체함"); source = "scan"; }
     }
 
     // v56: 반대 방향 점검 — 업무현황에는 구역이 있는데 자동화 명단에 없는 이름.
@@ -481,8 +590,9 @@ function ensureMembers(sheet) {
       var nm2 = onSheet[q2].name;
       if (inRoster[nm2]) continue;
       inRoster[nm2] = 1;   // 같은 이름 중복 보고 방지
-      warn.push(nm2 + " — 업무현황 " + onSheet[q2].row + "행에 구역이 있는데 자동화 명단에 없음" +
-                       " (퇴사자면 그대로 둬도 되고, 신규 입사자면 자동화 A열에 추가하세요)");
+      warn.push(nm2 + " — 업무현황 " + onSheet[q2].row + "행에 구역이 있는데 " + (source === "gallery" ? "나스갤러리" : "자동화") + " 명단에 없음" +
+                       (source === "gallery" ? " (퇴사자면 그대로 둬도 되고, 신규 입사자면 나스갤러리 설정 「작업자 이니셜」에 추가하세요)"
+                                             : " (퇴사자면 그대로 둬도 되고, 신규 입사자면 자동화 A열에 추가하세요)"));
     }
   } catch (e2) { /* ④로 */ }
 
@@ -490,12 +600,13 @@ function ensureMembers(sheet) {
   if (!order.length) {
     for (var k in MEMBER_COLS_FALLBACK) { order.push(k); cols[k] = MEMBER_COLS_FALLBACK[k]; }
     warn.push("시트 접근 실패 — 내장 목록 사용");
+    source = "fallback";
   }
 
-  ALL_MEMBERS = order; MEMBER_COLS = cols; MEMBER_WARN = warn;
+  ALL_MEMBERS = order; MEMBER_COLS = cols; MEMBER_WARN = warn; ROSTER_SOURCE = source;
   try {
     CacheService.getScriptCache().put(MEMBER_CACHE_KEY,
-      JSON.stringify({ order: order, cols: cols, warn: warn }), MEMBER_CACHE_SEC);
+      JSON.stringify({ order: order, cols: cols, warn: warn, source: source }), MEMBER_CACHE_SEC);
   } catch (e3) {}
 }
 
@@ -541,9 +652,8 @@ function membersLight(e) {
       if (o && o.order && o.order.length) return membersOut({ ok: true, members: o.order, source: "cache" });
     }
   } catch (e) {}
-  var names = null;
-  try { names = readMemberNamesFromConfig(); } catch (e2) {}
-  if (names && names.length) return membersOut({ ok: true, members: names, source: "config" }); // A열만 읽고 끝
+  var roster = readRosterNames();   // v72: 나스갤러리(받아 둔 명단) → 자동화 A열. 업무현황 시트는 안 읽는다
+  if (roster.names && roster.names.length) return membersOut({ ok: true, members: roster.names, source: roster.source });
   ensureMembers();
   return membersOut({ ok: true, members: ALL_MEMBERS, cols: MEMBER_COLS, warn: MEMBER_WARN, source: "scan" });
 }
@@ -552,7 +662,9 @@ function membersLight(e) {
 function clearMemberCache() {
   try {
     CacheService.getScriptCache().remove(MEMBER_CACHE_KEY);
-    Logger.log("✅ 팀원 목록 캐시를 비웠습니다. 다음 요청부터 시트를 다시 읽습니다.");
+    CacheService.getScriptCache().remove(GALLERY_CACHE_KEY);   // v72
+    galleryExpire();                                            // v72 — 받아 둔 명단은 남기고 「다음 요청 때 다시 묻기」만
+    Logger.log("✅ 팀원 목록 캐시를 비웠습니다. 다음 요청부터 나스갤러리·시트를 다시 읽습니다.");
   } catch (e) { Logger.log("캐시 비우기 실패: " + e); }
 }
 
@@ -565,9 +677,10 @@ function testMemberList() {
   Logger.log("자동화 시트: " + (cs ? "「" + cs.getName() + "」" : "❌ 못찾음"));
   Logger.log("업무현황 시트: " + (ms ? "「" + ms.getName() + "」" : "❌ 못찾음 (첫 시트로 폴백)"));
   Logger.log("자동화 A열 원본: " + JSON.stringify(readMemberNamesFromConfig()));
+  Logger.log("나스갤러리 명단: " + JSON.stringify(readMemberNamesFromGallery()) + "  " + galleryStatusText());
   ensureMembers();
   Logger.log("");
-  Logger.log("════ 최종 팀원 " + ALL_MEMBERS.length + "명 ════");
+  Logger.log("════ 최종 팀원 " + ALL_MEMBERS.length + "명 (출처 " + ROSTER_SOURCE + ") ════");
   for (var i = 0; i < ALL_MEMBERS.length; i++) {
     var n = ALL_MEMBERS[i];
     Logger.log("  " + (i + 1) + ". " + n + "  (" + (MEMBER_COLS[n] === 1 ? "좌측 A~G" : "우측 I~O") + ")");
@@ -580,6 +693,33 @@ function testMemberList() {
     Logger.log("");
     Logger.log("★ 경고 없음 — 정상");
   }
+}
+
+// v72: 나스갤러리 연결 확인(편집기에서 실행). 처음 실행하면 「외부 서비스 연결」 권한 승인 창이 뜬다 — 배포 전에 한 번.
+// 받아 둔 명단의 시각을 0 으로 — 명단은 남겨(NAS 가 안 되면 계속 쓴다) 다음 요청 때 바로 다시 묻게 한다
+function galleryExpire() {
+  try {
+    var s = gallerySaved();
+    if (s) { s.at = 0; PropertiesService.getScriptProperties().setProperty(GALLERY_SAVED_PROP, JSON.stringify(s)); }
+  } catch (e) {}
+}
+function galleryStatusText() {
+  try {
+    var c = CacheService.getScriptCache().get(GALLERY_CACHE_KEY);
+    if (c) return "(응답 " + (JSON.parse(c).status || "?") + ")";
+    var s = gallerySaved();
+    if (s && s.at) return "(응답 " + (s.status || "?") + " · 받은 시각 " + new Date(s.at).toISOString() + ")";
+    return "(받아 둔 명단 없음 — 열쇠가 없으면 묻지 않음)";
+  } catch (e) { return "(상태 읽기 실패)"; }
+}
+function testGalleryFeed() {
+  CacheService.getScriptCache().remove(GALLERY_CACHE_KEY);
+  galleryExpire();
+  var hasKey = false;
+  try { hasKey = !!PropertiesService.getScriptProperties().getProperty(GALLERY_KEY_PROP); } catch (e) {}
+  Logger.log("열쇠(스크립트 속성 " + GALLERY_KEY_PROP + "): " + (hasKey ? "있음" : "❌ 없음"));
+  var names = readMemberNamesFromGallery();
+  Logger.log("나스갤러리 재직자 " + (names ? names.length : 0) + "명: " + JSON.stringify(names) + "  " + galleryStatusText());
 }
 
 // ── 관리항목 하이퍼링크 변환 (v47) ───────────────────────────
@@ -1496,6 +1636,7 @@ function doGet(e) {
   var action = (e && e.parameter && e.parameter.action) || "";
   if (action === "members") return membersLight(e);  // 업무현황 시트 안 읽음
   if (action === "versions") return clientVersions(); // v63: 팀원별 딸깍 버전(읽기 전용)
+  if (action === "rosterChanged") return rosterChanged(); // v72: 나스갤러리 명단 저장 신호
   if (action === "read")    return doRead(e);       // doRead 안에서 ensureMembers 호출
   return respond({ ok: true, message: "웹앱 정상 동작 중" });
 }
@@ -1507,6 +1648,7 @@ function doPost(e) {
     var action = p.action || "insert";
 
     if (action === "members")    return membersLight(e);  // 업무현황 시트 안 읽음
+    if (action === "rosterChanged") return rosterChanged(); // v72 — ensureMembers 앞(명단을 새로 받는 일이라)
     ensureMembers();
     if (action === "read")       return doRead(e);
 
