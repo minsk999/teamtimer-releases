@@ -12,7 +12,7 @@
   function chips() {
     var me = getMyName(), cur = viewName || me, names = order();
     var h = names.map(function (n) { return '<button class="m-chip' + (n === cur ? " on" : "") + '" data-n="' + esc(n) + '">' + esc(n) + (n === me ? '<span class="me">나</span>' : "") + "</button>"; }).join("")
-      + (cur !== me ? '<span class="m-ro">읽기 전용</span>' : "");
+      + (cur !== me ? '<span class="m-ro">읽기 전용</span>' : '');
     if (bar.dataset.h !== h) { bar.dataset.h = h; bar.innerHTML = h; var on = bar.querySelector(".on"); if (on) on.scrollIntoView({ block: "nearest", inline: "nearest" }); }
   }
   bar.addEventListener("click", function (e) { var c = e.target.closest(".m-chip"); if (c) { gotoView(c.dataset.n); chips(); } });
@@ -60,6 +60,11 @@
   document.addEventListener("touchend", function (e) { if (drag) { drag = false; fire("mouseup", document, e.changedTouches[0]); } });
 
   // ── 설정: 작업자는 로그인 계정으로 고정, PC 전용 묶음은 숨김(요소는 남긴다 — app.js 가 id 로 찾는다) ──
+  var PUSH_HTML = '<div class="field"><label>폰 알림</label>'
+    + '<div class="opt-row" role="button" tabindex="0" onclick="ttPushToggle()"><div class="opt-text"><span class="opt-title">이 폰에서 알림 받기</span><span class="opt-desc" id="m-push-note"></span></div><div class="mh-toggle" id="m-push-toggle"><div class="mh-switch"></div></div></div>'
+    + '<button class="m-test" id="m-push-test" onclick="ttPushTest()" hidden>테스트 알림 보내기</button>'
+    + '<p class="setting-desc" style="margin-top:14px;">알림 받을 기기</p><div class="seg" id="seg-tt-device"><button class="seg-btn" data-val="both">PC와 폰 둘 다</button><button class="seg-btn" data-val="pc">PC만</button><button class="seg-btn" data-val="phone">폰만</button></div>'
+    + '<p class="m-note">지금은 폰에서 건 알람·마감 시간만 폰으로 와요. 「폰만」을 골라도 PC 앱 알림은 그대로 와요(PC 앱이 이 설정을 함께 쓰게 되는 다음 판부터 맞춰져요).</p></div><div class="settings-divider"></div>';
   var fields = [].slice.call(document.querySelectorAll("#modal-settings .modal-body > .field"));
   var hide = function (el) { if (el) el.classList.add("m-hide"); };
   fields.forEach(function (f) {
@@ -68,7 +73,33 @@
       hide(f.querySelector(".name-select")); hide(f.querySelector(".setting-desc"));
       f.insertAdjacentHTML("beforeend", '<div class="m-acct">' + esc(window.__TT.name) + "<small>" + esc(window.__TT.email) + "</small></div>");
     }
-    if (t.indexOf("일반") === 0 || t.indexOf("메일") >= 0) { hide(f); if (f.previousElementSibling && f.previousElementSibling.classList.contains("settings-divider")) hide(f.previousElementSibling); }
+    if (t.indexOf("일반") === 0) { hide(f); if (f.previousElementSibling && f.previousElementSibling.classList.contains("settings-divider")) hide(f.previousElementSibling); }
+    if (t === "알람") f.insertAdjacentHTML("beforebegin", PUSH_HTML);
   });
+  hide(($("msl-count") || {}).parentNode);   // 불러올 메일 수 — 폰은 서버가 100개로 고정
+  if (!window.__TT.mail) { var gb = $("gmail-conn-btn"); if (gb) { gb.disabled = true; gb.textContent = "준비 중"; } }
+
+  // ── 설정: 폰 알림 ── 바꾸는 즉시 적용(권한 창이 떠야 해서 [저장]을 기다리지 않는다)
+  var P = window.ttPush, sw = $("m-push-toggle"), note = $("m-push-note");
+  var paint = function () { if (!sw) return; P.isOn().then(function (on) {
+    sw.classList.toggle("on", on); $("m-push-test").hidden = !on;
+    note.textContent = on ? "화면을 닫아 두어도 마감 알람과 새 메일 알림이 와요." : P.needsInstall() ? "아이폰은 공유 버튼 → 「홈 화면에 추가」로 만든 아이콘에서 열어야 알림을 켤 수 있어요." : !P.supported() ? "이 브라우저는 알림을 받을 수 없어요." : "켜면 화면을 닫아 두어도 알림이 와요.";
+    var d = localStorage.getItem("ttDevice") || "both";
+    [].forEach.call(document.querySelectorAll("#seg-tt-device .seg-btn"), function (b) { b.classList.toggle("on", b.dataset.val === d); });
+  }); };
+  window.ttPushToggle = function () { P.isOn().then(function (on) { return on ? P.disable() : P.enable(); }).then(function (r) { if (r && r.ok === false) toast(r.error, "err"); paint(); }); };
+  window.ttPushTest = function () { P.test().then(function (r) { toast(r.ok ? "테스트 알림을 보냈어요" : r.error || "보내지 못했어요", r.ok ? undefined : "err"); }); };
+  var seg = $("seg-tt-device"); if (seg) seg.addEventListener("click", function (e) { var b = e.target.closest(".seg-btn"); if (b) { localStorage.setItem("ttDevice", b.dataset.val); paint(); } });
+  var os = window.openSettings; window.openSettings = function () { os.apply(this, arguments); paint(); };
+
+  // ── 메일 연결을 마치고 돌아왔을 때 · 알림을 눌러 들어왔을 때 ──
+  var q = /[?&]mail=([a-z-]+)/.exec(location.search);
+  if (q) {
+    history.replaceState(null, "", location.pathname);
+    if (q[1] === "ok") { toast("메일 연결 완료"); if (!mailMode) openMail(); }
+    else if (q[1] === "open") { if (!mailMode) openMail(); }
+    else toast(q[1] === "no-secrets" ? "메일 기능이 아직 준비되지 않았어요" : q[1] === "other" ? "로그인한 회사 계정(" + window.__TT.email + ")의 메일만 연결할 수 있어요" : "메일 연결에 실패했어요 — 다시 시도해 주세요", "err");
+  }
+  if (navigator.serviceWorker) navigator.serviceWorker.addEventListener("message", function (e) { if (e.data && e.data.mail && !mailMode) openMail(); });
   var sl = document.querySelector("#modal-settings .set-links"); if (sl) [].slice.call(sl.children).slice(1).forEach(hide);   // 「단축키 보기」
 })();

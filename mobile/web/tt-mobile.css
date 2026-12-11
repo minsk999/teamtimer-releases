@@ -12,6 +12,7 @@
 .m-chip { flex: 0 0 auto; height: 36px; padding: 0 15px; border-radius: 100px; border: var(--hairline) solid var(--line); background: var(--surface-2); color: var(--ink); font: inherit; font-size: 14px; font-weight: 600; letter-spacing: -0.02em; white-space: nowrap; cursor: pointer; }
 .m-chip.on { background: var(--pill); border-color: var(--pill); color: var(--pill-text); }
 .m-chip .me { font-weight: 500; opacity: .6; margin-left: 5px; font-size: 12px; }
+body.mail-mode .m-members { display: none; }
 .m-ro { flex: 0 0 auto; align-self: center; font-size: 11.5px; font-weight: 600; color: var(--ink-3); margin-left: auto; padding-left: 6px; }
 
 /* 카드 — 제목 두 줄, 알람 글자·메모 전체 보이기(PC 는 마우스를 올려야 보였다) */
@@ -45,8 +46,11 @@ input, select, textarea { font-size: 16px !important; }
 .m-sheet button { display: block; width: 100%; height: 54px; border: 0; background: none; text-align: left; padding: 0 10px; font: inherit; font-size: 16px; font-weight: 600; color: var(--ink); border-top: var(--hairline) solid var(--line); cursor: pointer; }
 .m-sheet button.red { color: var(--st-red, #FF3333); }
 
-/* 폰에 없는 것 숨김: PC 전용 설정, 메일(다음 단계) */
-.m-hide, .pill-btn.mail-btn, #upd-badge { display: none !important; }
+/* 폰에 없는 것 숨김: PC 전용 설정 · 위쪽 「작업추가」(그 자리는 타이머↔메일 전환 버튼이 쓴다) */
+.m-hide, #btn-add, #upd-badge { display: none !important; }
+.mail-trash { opacity: 1 !important; max-width: 34px !important; width: 34px !important; height: 34px !important; }   /* 마우스를 올려야 나오던 휴지통 */
+.m-note { font-size: 13px; line-height: 1.5; color: var(--ink-3); margin: 8px 2px 0; }
+.m-test { margin-top: 10px; height: 40px; padding: 0 16px; border-radius: 100px; border: var(--hairline) solid var(--line); background: var(--surface-2); color: var(--ink); font: inherit; font-size: 14px; font-weight: 600; }
 .m-acct { display: flex; align-items: center; gap: 9px; padding: 14px 16px; border-radius: 16px; background: var(--surface-2); border: var(--hairline) solid var(--line); font-size: 15px; font-weight: 600; }
 .m-acct small { font-weight: 500; color: var(--ink-3); font-size: 12.5px; margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 

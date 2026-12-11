@@ -59,8 +59,10 @@ function register(app, deps) {
   // Express 4 는 async 처리기의 거부를 잡지 않는다 — 응답 없이 매달리지 않게 여기서 닫는다.
   const safe = h => (req, res) => Promise.resolve().then(() => h(req, res)).catch(e => { console.error('[tt]', e); if (!res.headersSent) res.status(500).json({ ok: false, error: '서버 오류' }); });
   const gas = deps.gas || httpGas(deps.gasUrl);
-  let last = null;   // 가장 최근 전체 읽기 — 행 소유 확인용(화면에 주는 읽기는 캐시하지 않고 그대로 넘긴다)
-  const readAll = async () => { const r = await gas('GET', { action: 'read' }); if (r && r.ok) last = r; return r; };
+  let last = null, lastAt = 0;   // 가장 최근 전체 읽기 — 행 소유 확인용(화면에 주는 읽기는 캐시하지 않고 그대로 넘긴다)
+  const readAll = async () => { const r = await gas('GET', { action: 'read' }); if (r && r.ok) { last = r; lastAt = Date.now(); } return r; };
+  const sameOrigin = req => /^application\/json/i.test(req.headers['content-type'] || '') && req.headers.origin === origin;   // 같은 호스트의 다른 앱(8442·8443)이 쿠키를 실어 보내는 요청을 막는다
+  let user = null;   // 사람별 저장·푸시·메일(tt-user.js) — 저장 폴더를 받았을 때만
 
   // 로그인 메일 → 작업자. 와이즈버즈·비로그인은 이 기능이 있는지도 모르게 404.
   function who(req, res) {
@@ -79,8 +81,8 @@ function register(app, deps) {
     // 같은 호스트의 다른 앱(8442·8443)이 <script src> 로 넣으면 쿠키가 실려 이름·메일을 읽힌다 — 같은 출처에서 부른 것만 답한다(머리글 없는 옛 브라우저는 통과).
     const sfs = req.headers['sec-fetch-site']; if (sfs && sfs !== 'same-origin') return res.status(404).end();
     const w = deps.workerOfEmail(email), name = w && !w.left ? hangul(w.name) : '';
-    const tt = name ? { name, email, v: deps.version || '' } : { deny: true, email: email || '' };
-    noStore(res).type('application/javascript').send('window.__TT=' + JSON.stringify(tt).replace(/</g, '\\u003c') + ';'
+    const tt = name ? Object.assign({ name, email, v: deps.version || '' }, user ? user.bootOf(email) : {}) : { deny: true, email: email || '' };
+    noStore(res).type('application/javascript').send('window.__TT=' + JSON.stringify(tt).replace(/</g, '\\u003c').replace(/\u2028|\u2029/g, '') + ';'
       + (name ? 'try{localStorage.setItem("myName",window.__TT.name)}catch(e){}' : ''));
   });
 
@@ -89,8 +91,7 @@ function register(app, deps) {
 
   app.post('/api/tt/write', safe(async (req, res) => {
     const me = who(req, res); if (!me) return;
-    // 같은 호스트의 다른 앱(8442·8443)이 쿠키를 실어 보내는 요청을 막는다 — JSON + 같은 출처만.
-    if (!/^application\/json/i.test(req.headers['content-type'] || '') || req.headers.origin !== origin) return res.status(403).json({ ok: false, error: '허용되지 않은 요청' });
+    if (!sameOrigin(req)) return res.status(403).json({ ok: false, error: '허용되지 않은 요청' });
     let body = req.body;
     if (body === undefined) body = await readJson(req);
     if (!body || typeof body !== 'object') return res.status(400).json({ ok: false, error: '본문 오류' });
@@ -123,7 +124,9 @@ function register(app, deps) {
     last = null;   // 쓰기 뒤엔 행 번호가 바뀌었을 수 있다
     return r;
   }
-  return { write };   // 시험용
+  if (deps.dataDir) user = require('./tt-user.js')(app, deps, { who, safe, origin, sameOrigin, hangul,
+    readRecent: async ms => last && Date.now() - lastAt < ms ? last : readAll() });
+  return { write, tick: user && user.tick };   // 시험용
 }
 
 function readJson(req) {
