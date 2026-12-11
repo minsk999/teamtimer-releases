@@ -1200,12 +1200,21 @@
 
   // 메일 설정 (주기/개수) — localStorage 저장
   let mailSettings = loadMailSettings();
+  // 메일 정렬: 기본은 안 읽은 메일 먼저. 목록 위 스위치와 설정의 선택은 같은 값이다(어느 쪽에서 바꿔도 저장).
+  function paintMailSort(){ const t = document.getElementById("mh-toggle"); if(t){ t.classList.toggle("on", mailLatestFirst); t.setAttribute("aria-checked", mailLatestFirst ? "true" : "false"); } }
+  function setMailSort(v){
+    if(v !== "latest" && v !== "unread") return;
+    mailSettings.sort = v; mailLatestFirst = v === "latest"; saveMailSettings(); paintMailSort();
+    if(document.getElementById("seg-mail-sort")) setSeg("seg-mail-sort", v);
+    if(mailMode) renderMailList();
+  }
+  mailLatestFirst = mailSettings.sort === "latest"; paintMailSort();
   function loadMailSettings(){
     try {
       const s = JSON.parse(localStorage.getItem("mailSettings") || "{}");
       const mode = (["gmail","intranet","both"].includes(s.openMode)) ? s.openMode : "gmail";
-      return { pollSec: snapPollSec(s.pollSec), fetchCount: clampStep(s.fetchCount, 50, 300, 100), openMode: mode };
-    } catch(e){ return { pollSec: 10, fetchCount: 100, openMode: "gmail" }; }
+      return { pollSec: snapPollSec(s.pollSec), fetchCount: clampStep(s.fetchCount, 50, 300, 100), openMode: mode, sort: s.sort === "latest" ? "latest" : "unread" };
+    } catch(e){ return { pollSec: 10, fetchCount: 100, openMode: "gmail", sort: "unread" }; }
   }
   function clampStep(v, min, max, def){ v = Number(v); if(!v || isNaN(v)) return def; return Math.min(max, Math.max(min, v)); }
   function saveMailSettings(){ try { localStorage.setItem("mailSettings", JSON.stringify(mailSettings)); } catch(e){} }
@@ -1217,6 +1226,7 @@
     if(p){ p.value = pollIndex(mailSettings.pollSec); $("msl-poll-val").textContent = mailSettings.pollSec + "초"; }
     if(c){ c.value = mailSettings.fetchCount; $("msl-count-val").textContent = mailSettings.fetchCount + "개"; }
     setSeg("seg-mail-open", mailSettings.openMode || "gmail");
+    setSeg("seg-mail-sort", mailSettings.sort || "unread");
   }
 
   // 메일 자동 새로고침(폴링) — 주기마다 안읽음 배지 갱신, 메일 화면 열려있으면 목록도 갱신
@@ -1344,9 +1354,8 @@
   setInterval(() => { document.querySelectorAll(".mail-time[data-ts]").forEach(el => { const v = fmtMailTime(+el.dataset.ts); if (el.textContent !== v) el.textContent = v; }); }, 60000);
   let lastMailErr = "";
   function toggleMailSort(){
-    mailLatestFirst = !mailLatestFirst;
-    $("mh-toggle").classList.toggle("on", mailLatestFirst); $("mh-toggle").setAttribute("aria-checked", mailLatestFirst ? "true" : "false");
-    renderMailList();
+    setMailSort(mailLatestFirst ? "unread" : "latest");
+    if(!mailMode) renderMailList();
   }
 
   // 상대+날짜 혼합 (폭 고정으로 레이아웃 안 흔들림)
@@ -1392,7 +1401,7 @@
         : `<div class="mail-empty">업무요청 메일이 없어요</div>`;
       return;
     }
-    let list = shown.slice().sort((a,b)=> b.ts - a.ts); // 기본 최신순(ON)
+    let list = shown.slice().sort((a,b)=> b.ts - a.ts); // 최신순(스위치 ON)
     if(!mailLatestFirst){
       list.sort((a,b)=>{
         if(a.unread !== b.unread) return a.unread ? -1 : 1; // OFF: 안읽음 먼저
@@ -2689,6 +2698,7 @@
     }
     else if (seg.id === "seg-default-alarm") draftAlarm.defaultAlarm = val;
     else if (seg.id === "seg-mail-open") onMailOpenMode(val);
+    else if (seg.id === "seg-mail-sort") setMailSort(val);
   });
 
   // 커스텀 음원 파일 선택 (제한: 5MB, 10초, 오디오 형식)
@@ -2854,7 +2864,7 @@
     // 메일 새로고침 주기 / 불러올 메일 수 (즉시 적용)
     // ★openMode 는 보존한다 — 초기화 원칙이 "작업자·메일 연동·단축키는 그대로 둔다"인데
     //   객체를 통째로 갈아치우면 "메일을 누르면" 설정이 말없이 Gmail 로 되돌아간다.
-    mailSettings = { pollSec: 10, fetchCount: 100, openMode: mailSettings.openMode || "gmail" };
+    mailSettings = { pollSec: 10, fetchCount: 100, openMode: mailSettings.openMode || "gmail", sort: mailSettings.sort || "unread" };
     saveMailSettings(); syncMailSliders(); restartMailPoll();
     // 시작 시 자동 실행 끄기 (즉시 적용)
     localStorage.setItem("autostart", "0");
