@@ -20,12 +20,12 @@
   var amn = window.applyMemberNames; window.applyMemberNames = function (n) { amn(n); chips(); };   // 명단은 목록을 그린 뒤에 도착한다
   chips();
 
-  // ── 좌우로 밀어 보드 넘기기 ──
-  var sx = 0, sy = 0;
-  list.addEventListener("touchstart", function (e) { sx = e.touches[0].clientX; sy = e.touches[0].clientY; }, { passive: true });
-  list.addEventListener("touchend", function (e) {
+  // ── 좌우로 밀어 타이머 ↔ 메일 ── 화면이 둘뿐이라 어느 쪽으로 밀어도 다음 화면이다(같은 방향으로 계속 밀면 계속 돈다). 팀원 보드는 칩으로 넘긴다.
+  var sx = 0, sy = 0, sok = false, vp = document.querySelector(".pane-viewport");
+  vp.addEventListener("touchstart", function (e) { sx = e.touches[0].clientX; sy = e.touches[0].clientY; sok = !e.target.closest(".m-members"); }, { passive: true });   // 칩 줄은 제 가로 스크롤
+  vp.addEventListener("touchend", function (e) {
     var dx = e.changedTouches[0].clientX - sx, dy = e.changedTouches[0].clientY - sy;
-    if (Math.abs(dx) > 70 && Math.abs(dy) < 40) { var ns = order(), i = Math.max(0, ns.indexOf(viewName || getMyName())); gotoView(ns[(i + (dx < 0 ? 1 : -1) + ns.length) % ns.length]); chips(); }   // 칩 줄과 같은 순서로
+    if (sok && Math.abs(dx) > 70 && Math.abs(dy) < 40) openMail();   // openMail 은 메일 화면에서 부르면 타이머로 돌아간다
   }, { passive: true });
 
   // ── 카드 「⋯」 메뉴 ── 편집 버튼 자리를 가로채 아래 시트를 띄운다. 항목은 PC 의 같은 함수를 부른다.
@@ -64,6 +64,8 @@
     + '<div class="opt-row" role="button" tabindex="0" onclick="ttPushToggle()"><div class="opt-text"><span class="opt-title">이 폰에서 알림 받기</span><span class="opt-desc" id="m-push-note"></span></div><div class="mh-toggle" id="m-push-toggle"><div class="mh-switch"></div></div></div>'
     + '<button class="m-test" id="m-push-test" onclick="ttPushTest()" hidden>테스트 알림 보내기</button>'
     + '<p class="setting-desc" style="margin-top:14px;">알림 받을 기기</p><div class="seg" id="seg-tt-device"><button class="seg-btn" data-val="both">PC와 폰 둘 다</button><button class="seg-btn" data-val="pc">PC만</button><button class="seg-btn" data-val="phone">폰만</button></div>'
+    + '<p class="setting-desc" style="margin-top:14px;">메일 알림을 누르면</p><div class="seg" id="seg-tt-pushopen"><button class="seg-btn" data-val="mail">그 메일 바로 열기</button><button class="seg-btn" data-val="app">작업 타이머 열기</button></div>'
+    + '<p class="m-note">「그 메일 바로 열기」는 아래 「메일을 누르면」 설정대로 Gmail 앱이나 요청글을 열어요. 이 폰에만 적용돼요.</p>'
     + '<p class="m-note">PC 앱 설정의 「폰 연동」에서 연결하면 PC 에서 건 알람도 폰으로 오고, 「폰만」일 때 PC 알림이 꺼져요(PC 앱 1.0.49부터). 연결하지 않은 PC 는 이 설정과 상관없이 알림이 와요.</p>'
     + '<p class="m-note" id="m-pc-keys" hidden>연결된 PC <b id="m-pc-n"></b>대 · <a href="#" onclick="ttPcClear();return false">전부 끊기</a></p></div><div class="settings-divider"></div>';
   var fields = [].slice.call(document.querySelectorAll("#modal-settings .modal-body > .field"));
@@ -74,7 +76,7 @@
       hide(f.querySelector(".name-select")); hide(f.querySelector(".setting-desc"));
       f.insertAdjacentHTML("beforeend", '<div class="m-acct">' + esc(window.__TT.name) + "<small>" + esc(window.__TT.email) + "</small></div>");
     }
-    if (t.indexOf("일반") === 0) { hide(f); if (f.previousElementSibling && f.previousElementSibling.classList.contains("settings-divider")) hide(f.previousElementSibling); }
+    if (t.indexOf("일반") === 0) { hide(f.querySelector(".setting-desc")); [].forEach.call(f.querySelectorAll(".opt-row"), function (r) { if (r.id !== "mgmt-open-row") hide(r); }); }   // 폰에 뜻이 있는 건 「관리 항목 펼쳐 두기」뿐
     if (t === "알람") f.insertAdjacentHTML("beforebegin", PUSH_HTML);
   });
   hide(($("msl-count") || {}).parentNode);   // 불러올 메일 수 — 폰은 서버가 100개로 고정
@@ -97,7 +99,8 @@
   var paint = function () { if (!sw) return; P.isOn().then(function (on) {
     sw.classList.toggle("on", on); $("m-push-test").hidden = !on;
     note.textContent = on ? "화면을 닫아 두어도 마감 알람과 새 메일 알림이 와요." : P.needsInstall() ? "아이폰은 공유 버튼 → 「홈 화면에 추가」로 만든 아이콘에서 열어야 알림을 켤 수 있어요." : !P.supported() ? "이 브라우저는 알림을 받을 수 없어요." : "켜면 화면을 닫아 두어도 알림이 와요.";
-    var d = localStorage.getItem("ttDevice") || "both";
+    var d = localStorage.getItem("ttDevice") || "both", po = localStorage.getItem("ttPushOpen") === "app" ? "app" : "mail";
+    [].forEach.call(document.querySelectorAll("#seg-tt-pushopen .seg-btn"), function (b) { b.classList.toggle("on", b.dataset.val === po); });
     [].forEach.call(document.querySelectorAll("#seg-tt-device .seg-btn"), function (b) { b.classList.toggle("on", b.dataset.val === d); });
   }); };
   window.ttPushToggle = function () { P.isOn().then(function (on) { return on ? P.disable() : P.enable(); }).then(function (r) { if (r && r.ok === false) toast(r.error, "err"); paint(); }); };
@@ -108,16 +111,19 @@
   pcShow();
   window.ttPushTest = function () { P.test().then(function (r) { toast(r.ok ? "테스트 알림을 보냈어요" : r.error || "보내지 못했어요", r.ok ? undefined : "err"); }); };
   var seg = $("seg-tt-device"); if (seg) seg.addEventListener("click", function (e) { var b = e.target.closest(".seg-btn"); if (b) { localStorage.setItem("ttDevice", b.dataset.val); paint(); } });
+  var seg2 = $("seg-tt-pushopen"); if (seg2) seg2.addEventListener("click", function (e) { var b = e.target.closest(".seg-btn"); if (b) { localStorage.setItem("ttPushOpen", b.dataset.val); paint(); } });   // 이 폰만의 설정(서버로 올리지 않는다)
   var os = window.openSettings; window.openSettings = function () { os.apply(this, arguments); paint(); };
 
   // ── 메일 연결을 마치고 돌아왔을 때 · 알림을 눌러 들어왔을 때 ──
-  var q = /[?&]mail=([a-z-]+)/.exec(location.search);
+  // 메일 알림을 눌러 들어오면 메일 화면을 열고, 그 메일을 「메일을 누르면」 설정대로 바로 연다(카드를 누른 것과 같은 동작)
+  var fromPush = function (id) { if (!mailMode) openMail(); if (localStorage.getItem("ttPushOpen") !== "app" && /^[0-9a-f]{6,32}$/.test(id || "")) openMailItem(id); };
+  var q = /[?&]mail=([a-z-]+)/.exec(location.search), qid = (/[?&]id=([0-9a-f]+)/.exec(location.search) || [])[1];
   if (q) {
     history.replaceState(null, "", location.pathname);
     if (q[1] === "ok") { toast("메일 연결 완료"); if (!mailMode) openMail(); }
-    else if (q[1] === "open") { if (!mailMode) openMail(); }
+    else if (q[1] === "open") fromPush(qid);
     else toast(q[1] === "no-secrets" ? "메일 기능이 아직 준비되지 않았어요" : q[1] === "other" ? "로그인한 회사 계정(" + window.__TT.email + ")의 메일만 연결할 수 있어요" : "메일 연결에 실패했어요 — 다시 시도해 주세요", "err");
   }
-  if (navigator.serviceWorker) navigator.serviceWorker.addEventListener("message", function (e) { if (e.data && e.data.mail && !mailMode) openMail(); });
+  if (navigator.serviceWorker) navigator.serviceWorker.addEventListener("message", function (e) { if (e.data && e.data.mail) fromPush(e.data.id); });
   var sl = document.querySelector("#modal-settings .set-links"); if (sl) [].slice.call(sl.children).slice(1).forEach(hide);   // 「단축키 보기」
 })();

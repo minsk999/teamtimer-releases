@@ -4,13 +4,14 @@ self.addEventListener("install", function () { self.skipWaiting(); });
 self.addEventListener("activate", function (e) { e.waitUntil(self.clients.claim()); });
 self.addEventListener("push", function (e) {
   var d = {}; try { d = e.data.json(); } catch (err) {}
-  e.waitUntil(self.registration.showNotification(d.title || "작업 타이머", { body: d.body || "", tag: d.tag, renotify: !!d.tag, icon: "/vendor/tt/icon-512.png", badge: "/vendor/tt/icon-512.png", data: { mail: !!d.mail } }));
+  e.waitUntil(self.registration.showNotification(d.title || "작업 타이머", { body: d.body || "", tag: d.tag, renotify: !!d.tag, icon: "/vendor/tt/icon-512.png", badge: "/vendor/tt/icon-512.png", data: { mail: !!d.mail, id: (/^tt-mail-([0-9a-f]{6,32})$/.exec(d.tag || "") || [])[1] || "" } }));   // 메일 알림의 tag = tt-mail-<메일 id> — 누르면 그 메일을 바로 연다
 });
 self.addEventListener("notificationclick", function (e) {
   e.notification.close();
-  var url = self.registration.scope + (e.notification.data && e.notification.data.mail ? "?mail=open" : "");
+  var nd = e.notification.data || {};
+  var url = self.registration.scope + (nd.mail ? "?mail=open" + (nd.id ? "&id=" + nd.id : "") : "");
   e.waitUntil(self.clients.matchAll({ type: "window", includeUncontrolled: true }).then(function (list) {
-    for (var i = 0; i < list.length; i++) if (list[i].url.indexOf(self.registration.scope) === 0) { list[i].postMessage({ mail: !!(e.notification.data && e.notification.data.mail) }); return list[i].focus(); }
+    for (var i = 0; i < list.length; i++) if (list[i].url.indexOf(self.registration.scope) === 0) { list[i].postMessage({ mail: !!nd.mail, id: nd.id || "" }); return list[i].focus(); }
     return self.clients.openWindow(url);
   }));
 });

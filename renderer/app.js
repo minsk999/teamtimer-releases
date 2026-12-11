@@ -572,6 +572,7 @@
   let mgmtAddDraft = "";    // 추가 입력 중 텍스트(재렌더 보존용)
   let collapsedState = { active:false, done:false, mgmt:false };
   try { Object.assign(collapsedState, JSON.parse(localStorage.getItem("secCollapsed") || "{}")); } catch(e){}
+  collapsedState.mgmt = localStorage.getItem("mgmtOpen") === "0";   // 관리 항목은 설정 「관리 항목 펼쳐 두기」대로 시작한다(기본 펼침). 쓰는 동안 접고 펴는 건 그 실행에서만.
   function esc(s){ return String(s == null ? "" : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
   // 시트에서 온 링크는 팀 밖에서도 쓸 수 있다 — 웹 주소만 링크로 만든다(나머지는 아이콘 자체를 안 그림).
   // 입력칸 안내가 「intranet.adef.co.kr/…」처럼 스킴 없는 주소라 그런 값은 https:// 를 붙여 연다. 다른 스킴(javascript: 등)은 빈 값.
@@ -2652,7 +2653,14 @@
   // 시작 시 자동 실행 — 선택값을 localStorage에 저장(표시 안정), 시작 때마다 OS에 재등록
   function getAutostartPref(){ return localStorage.getItem("autostart") === "1"; }
   function getAutostartMinPref(){ return localStorage.getItem("autostartMin") === "1"; }
+  function toggleMgmtOpen(){
+    const open = localStorage.getItem("mgmtOpen") === "0";   // 지금 꺼져 있으면 켠다
+    localStorage.setItem("mgmtOpen", open ? "1" : "0");
+    if(collapsedState.mgmt === open) toggleSec("mgmt");      // 바로 보이게
+    renderAutostart();
+  }
   function renderAutostart(){
+    const mo = $("mgmt-open-toggle"); if(mo) mo.classList.toggle("on", localStorage.getItem("mgmtOpen") !== "0");
     const t = $("autostart-toggle"); if(t) t.classList.toggle("on", getAutostartPref());
     const mt = $("autostart-min-toggle"); if(mt) mt.classList.toggle("on", getAutostartMinPref());
     // 자동 실행이 꺼져 있으면 "트레이로 시작" 옵션은 흐리게(비활성 느낌)
@@ -3045,6 +3053,7 @@
     // 시작 시 자동 실행 끄기 (즉시 적용)
     localStorage.setItem("autostart", "0");
     localStorage.setItem("autostartMin", "0");
+    localStorage.removeItem("mgmtOpen");   // 관리 항목 펼쳐 두기 — 기본(켬)
     if(typeof window.timerAPI !== "undefined" && window.timerAPI.setAutostart) window.timerAPI.setAutostart(false);
     if(typeof window.timerAPI !== "undefined" && window.timerAPI.setAutostartMinimized) window.timerAPI.setAutostartMinimized(false);
     renderAutostart();
