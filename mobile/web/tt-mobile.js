@@ -111,13 +111,15 @@
   var os = window.openSettings; window.openSettings = function () { os.apply(this, arguments); paint(); };
 
   // ── 메일 연결을 마치고 돌아왔을 때 · 알림을 눌러 들어왔을 때 ──
-  var q = /[?&]mail=([a-z-]+)/.exec(location.search);
+  // 메일 알림을 눌러 들어오면 메일 화면을 열고, 그 메일을 「메일을 누르면」 설정대로 바로 연다(카드를 누른 것과 같은 동작)
+  var fromPush = function (id) { if (!mailMode) openMail(); if (/^[0-9a-f]{6,32}$/.test(id || "")) openMailItem(id); };
+  var q = /[?&]mail=([a-z-]+)/.exec(location.search), qid = (/[?&]id=([0-9a-f]+)/.exec(location.search) || [])[1];
   if (q) {
     history.replaceState(null, "", location.pathname);
     if (q[1] === "ok") { toast("메일 연결 완료"); if (!mailMode) openMail(); }
-    else if (q[1] === "open") { if (!mailMode) openMail(); }
+    else if (q[1] === "open") fromPush(qid);
     else toast(q[1] === "no-secrets" ? "메일 기능이 아직 준비되지 않았어요" : q[1] === "other" ? "로그인한 회사 계정(" + window.__TT.email + ")의 메일만 연결할 수 있어요" : "메일 연결에 실패했어요 — 다시 시도해 주세요", "err");
   }
-  if (navigator.serviceWorker) navigator.serviceWorker.addEventListener("message", function (e) { if (e.data && e.data.mail && !mailMode) openMail(); });
+  if (navigator.serviceWorker) navigator.serviceWorker.addEventListener("message", function (e) { if (e.data && e.data.mail) fromPush(e.data.id); });
   var sl = document.querySelector("#modal-settings .set-links"); if (sl) [].slice.call(sl.children).slice(1).forEach(hide);   // 「단축키 보기」
 })();
