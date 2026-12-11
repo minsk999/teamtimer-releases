@@ -333,6 +333,18 @@ const connect = async (t, email) => {
       t4.files[require("path").join("D", "tt-gmail-client.json")] = JSON.stringify({ web: { client_id: "CID", client_secret: "CS", redirect_uris: [] } });
       r = await t4.hit("GET /api/tt/gmail/status", me);
       ok("구글 콘솔에서 받은 JSON 그대로도 클라이언트로 읽는다", r.body.noSecrets === false, r.body); }
+    { const m5 = [{ id: "e1b2c3d4", subject: "[Intranet-영상] 업무 요청>쌓여 있던 것", unread: true }], t5 = mk({ mails: m5 });
+      t5.files[require("path").join("D", "tt-gmail-client.json")] = JSON.stringify({ clientId: "CID", clientSecret: "CS" });
+      await t5.hit("POST /api/tt/push/subscribe", me, { sub: phone().sub }); await connect(t5, me);
+      m5.push({ id: "e1b2c3d5", subject: "[Intranet-영상] 업무 요청>연결 직후에 온 것", unread: true });   // 첫 점검 전에 도착
+      t5.clock.now += 60000; await t5.tick(); await t5.tick();
+      ok("연결 직후(첫 점검 전)에 온 메일도 알린다 · 쌓여 있던 것은 안 알린다", t5.pushed.length === 1, t5.pushed.length);
+      const m6 = [{ id: "f1b2c3d4", subject: "[Intranet-영상] 업무 요청>쌓여 있던 것", unread: true }], t6 = mk({ mails: m6 });
+      t6.files[require("path").join("D", "tt-gmail-client.json")] = JSON.stringify({ clientId: "CID", clientSecret: "CS" });
+      await connect(t6, me); await t6.hit("POST /api/tt/push/subscribe", me, { sub: phone().sub });
+      m6.push({ id: "f1b2c3d5", subject: "[Intranet-영상] 업무 요청>알림을 켠 직후에 온 것", unread: true });
+      t6.clock.now += 60000; await t6.tick(); await t6.tick();
+      ok("알림을 처음 켠 직후에 온 메일도 알린다", t6.pushed.length === 1, t6.pushed.length); }
     ok("구독: 문자열이 아닌 주소 거절", !push.validSub({ endpoint: [ps.sub.endpoint], keys: ps.sub.keys }));
   }
   console.log(fail ? "\n실패 " + fail + "건" : "\n전부 통과");

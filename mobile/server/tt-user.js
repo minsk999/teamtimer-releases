@@ -84,15 +84,15 @@ module.exports = function registerUser(app, deps, ctx) {
     if (gone) savePush();
     return sent;
   }
-  post('/api/tt/push/subscribe', (me, b) => {
+  post('/api/tt/push/subscribe', async (me, b) => {
     const s = b.sub;
     if (!s || !push.validSub(s)) return { ok: false, error: '구독 정보 오류' };
     const had = subsOf(me.email).length, old = subsOf(me.email).find(x => x.endpoint === s.endpoint);   // 화면을 열 때마다 같은 구독이 다시 올라온다
     for (const e of Object.keys(pushDb.subs)) pushDb.subs[e] = pushDb.subs[e].filter(x => x.endpoint !== s.endpoint);   // 같은 폰을 다른 계정으로 쓰면 앞 사람 알림이 그 폰으로 가지 않게
     const list = subsOf(me.email);
-    if (!had) { U(me.email).mailSeen = null; saveState(); }   // 알림을 처음 켬 — 쌓여 있던 메일은 알리지 않고 기준으로만
     list.push({ endpoint: s.endpoint, keys: { p256dh: s.keys.p256dh, auth: s.keys.auth }, at: old ? old.at : now() });
     pushDb.subs[me.email] = list.slice(-5); savePush();   // 한 사람 5대까지(오래된 것부터 밀려난다)
+    if (!had) await baseline(me.email);   // 알림을 처음 켬 — 쌓여 있던 메일은 알리지 않고 기준으로만(구독을 다 적은 뒤에 기다린다)
     return { ok: true };
   });
   post('/api/tt/push/unsubscribe', (me, b) => { pushDb.subs[me.email] = subsOf(me.email).filter(x => x.endpoint !== b.endpoint); savePush(); return { ok: true }; });
@@ -197,7 +197,7 @@ module.exports = function registerUser(app, deps, ctx) {
       if (String(prof.emailAddress).toLowerCase() !== me.email.toLowerCase()) { revoke(d.refresh_token); return noStore(res).redirect('/tt/?mail=other'); }
       putTok(me.email, { refresh_token: d.refresh_token, access_token: d.access_token, expiry_date: now() + (d.expires_in || 3600) * 1000 - 60000, email: me.email });
       listCache.delete(me.email);
-      U(me.email).mailSeen = null; saveState();   // 처음 연결 — 지금 쌓여 있는 안읽음은 알리지 않고 기준으로만 삼는다
+      await baseline(me.email);   // 처음 연결 — 지금 쌓여 있는 안읽음은 알리지 않고 기준으로만 삼는다
       noStore(res).redirect('/tt/?mail=ok');
     } catch (e) { console.error('[tt] 메일 연결 실패', e.message); noStore(res).redirect('/tt/?mail=fail'); }
   }));
@@ -216,6 +216,12 @@ module.exports = function registerUser(app, deps, ctx) {
   act('/api/tt/gmail/trash', '/trash');
   post('/api/tt/gmail/logout', me => { drop(me.email); return { ok: true }; });
 
+  // 「지금 쌓여 있는 안읽음」을 그 자리에서 기준으로 적는다 — 다음 점검(최대 2분)까지 미루면 그 사이에 온 새 메일이 기준에 섞여 알림 없이 넘어간다(실제 제보: 연결 57초 뒤에 온 메일).
+  async function baseline(email) {
+    const u = U(email); u.mailSeen = null;
+    try { if (client() && tokOf(email)) u.mailSeen = (await listMail(email)).messages.filter(m => m.unread).map(m => m.id); } catch (e) {}   // 못 읽으면 예전처럼 첫 점검이 기준을 잡는다
+    saveState();
+  }
   // ── 폰으로 알리기: 마감 알람 · 새 메일 ── 폰이 꺼져 있어도 서버가 1분마다 본다.
   const deviceOf = u => { const d = u.keys.ttDevice; return d === 'pc' || d === 'phone' ? d : 'both'; };
   const wants = email => subsOf(email).length > 0 && deviceOf(U(email)) !== 'pc' && json(U(email).keys.alarmSettings).notify !== false;
