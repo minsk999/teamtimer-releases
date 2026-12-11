@@ -345,6 +345,18 @@ const connect = async (t, email) => {
       m6.push({ id: "f1b2c3d5", subject: "[Intranet-영상] 업무 요청>알림을 켠 직후에 온 것", unread: true });
       t6.clock.now += 60000; await t6.tick(); await t6.tick();
       ok("알림을 처음 켠 직후에 온 메일도 알린다", t6.pushed.length === 1, t6.pushed.length); }
+    { const m7 = [], t7 = mk({ mails: m7 });
+      t7.files[require("path").join("D", "tt-gmail-client.json")] = JSON.stringify({ clientId: "CID", clientSecret: "CS" });
+      await t7.hit("POST /api/tt/push/subscribe", me, { sub: phone().sub }); await connect(t7, me);
+      t7.clock.now += 10000; await t7.tick();
+      m7.push({ id: "a7b2c3d4", subject: "[Intranet-영상] 업무 요청>빨리", unread: true });
+      t7.clock.now += 4000; await t7.tick();
+      const early = t7.pushed.length; t7.clock.now += 6000; await t7.tick();
+      ok("새 메일: 기본 10초 주기로 알린다(주기 전에는 구글을 안 부른다)", early === 0 && t7.pushed.length === 1, [early, t7.pushed.length]);
+      await t7.hit("POST /api/tt/state", me, { key: "mailSettings", value: JSON.stringify({ pollSec: 60 }) });
+      m7.push({ id: "a7b2c3d5", subject: "[Intranet-영상] 업무 요청>느리게", unread: true });
+      t7.clock.now += 30000; await t7.tick(); const mid = t7.pushed.length; t7.clock.now += 30000; await t7.tick();
+      ok("새 메일: 설정한 주기(60초)를 따른다", mid === 1 && t7.pushed.length === 2, [mid, t7.pushed.length]); }
     ok("구독: 문자열이 아닌 주소 거절", !push.validSub({ endpoint: [ps.sub.endpoint], keys: ps.sub.keys }));
   }
   console.log(fail ? "\n실패 " + fail + "건" : "\n전부 통과");

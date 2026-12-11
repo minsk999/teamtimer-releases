@@ -230,7 +230,6 @@ module.exports = function registerUser(app, deps, ctx) {
   const cut = s => { s = String(s); return s.length > 180 ? s.slice(0, 180) + '…' : s; };   // 푸시 본문 한도(4096바이트) 안쪽으로
   // 알람과 메일은 따로 잠근다 — 메일(구글을 사람마다 차례로 부른다)이 길어져도 알람 점검은 제때 돈다.
   const lock = fn => { let busy = false; return async () => { if (busy) return; busy = true; try { await fn(); } catch (e) { console.error('[tt] 알림 점검 실패', e); } finally { busy = false; } }; };
-  let tickNo = 0;
   const alarmTick = lock(async () => {
     {
       const emails = Object.keys(pushDb.subs).filter(e => wants(e) && active(e));
@@ -260,11 +259,16 @@ module.exports = function registerUser(app, deps, ctx) {
       }
     }
   });
+  const mailAt = new Map();   // 메일주소 → 마지막 메일 점검 시각
   const mailTick = lock(async () => {
     {
-      // 새 메일: 2분에 한 번. 규칙은 app.js maybeNotifyNewMail 과 같다(알린 id 는 읽음이 돼도 지우지 않고, 목록에서 사라진 것만 정리).
+      // 새 메일. 규칙은 app.js maybeNotifyNewMail 과 같다(알린 id 는 읽음이 돼도 지우지 않고, 목록에서 사라진 것만 정리).
       // 알림을 꺼 둔 사람도 「본 메일」 기록은 따라간다(PC 앱과 같음) — 안 그러면 다시 켜는 순간 그동안 쌓인 메일이 새 메일로 간다.
-      if (tickNo % 2 === 0 && client()) for (const email of Object.keys(gmailDb)) {
+      // 주기는 그 사람의 「메일 새로고침 주기」(기본 10초 · 5초~10분) — 예전엔 2분 고정이라 PC 앱보다 한참 늦게 울렸다.
+      if (client()) for (const email of Object.keys(gmailDb)) {
+        const every = Math.min(600, Math.max(5, Number(json(U(email).keys.mailSettings).pollSec) || 10)) * 1000;
+        if (now() - (mailAt.get(email) || 0) < every - 1000) continue;
+        mailAt.set(email, now());
         const w = deps.workerOfEmail(email);
         if (w && w.left) { drop(email); continue; }   // 퇴사 처리된 사람 — 본인은 들어와 끊을 수도 없다. 명단에 아예 없는 경우는 지우지 않는다(명단을 못 읽은 것일 수 있다)
         if (!subsOf(email).length || !active(email)) continue;
@@ -285,8 +289,8 @@ module.exports = function registerUser(app, deps, ctx) {
       }
     }
   });
-  const tick = () => { tickNo++; return Promise.all([alarmTick(), mailTick()]); };
-  if (deps.tickMs !== 0) setInterval(tick, deps.tickMs || 60000).unref();
+  const tick = () => Promise.all([alarmTick(), mailTick()]);
+  if (deps.tickMs !== 0) { setInterval(tick, deps.tickMs || 60000).unref(); setInterval(mailTick, 5000).unref(); }   // 메일은 5초마다 깨어 각자 주기가 된 사람만 본다
 
   // boot.js 에 실어 보낼 것 — 저장된 값과 푸시 공개 키
   return { tick, bootOf: email => ({ state: U(email).keys, vapid: push.vapidPublic(pushDb.vapid), mail: !!client() }) };
