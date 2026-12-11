@@ -85,11 +85,16 @@
   if (both) { hide(both); var d = both.parentNode.parentNode.querySelector(".setting-desc"); if (d) d.textContent = "메일 카드를 누를 때 Gmail 앱 또는 메일에 담긴 인트라넷 요청글을 열어요."; }
   try { if (mailSettings.openMode === "both") onMailOpenMode("intranet"); } catch (e) {}
   // Gmail 은 웹 대신 앱으로 — 아이폰 Gmail 앱은 「그 메일」을 바로 여는 주소가 없어 앱만 연다. 앱이 없으면(1.5초 뒤에도 이 화면이면) 웹으로.
-  var openExt = window.timerAPI.openExternal;
+  //   ★알림을 눌러 들어온 길(pushAt)에서는 웹으로 넘기지 않는다 — 손댄 적 없는 화면이라 아이폰이 Gmail 앱으로 넘어가는 데 1.5초를 넘기고,
+  //     그사이 웹 주소가 이 화면 자체를 구글 페이지로 바꿔 버렸다(2026-12-11 제보). 그 밖에도 화면을 한 번이라도 떠났으면 앱이 열린 것으로 본다.
+  var openExt = window.timerAPI.openExternal, pushAt = 0;
   window.timerAPI.openExternal = function (u) {
     if (!/^https:\/\/mail\.google\.com\//.test(u) || !/iPhone|iPad|iPod/.test(navigator.userAgent)) return openExt(u);
+    var push = Date.now() - pushAt < 10000, gone = false, left = function () { gone = true; };
+    ["blur", "pagehide"].forEach(function (t) { window.addEventListener(t, left, { once: true }); });
+    document.addEventListener("visibilitychange", left, { once: true });
     location.href = "googlegmail://";
-    setTimeout(function () { if (document.visibilityState === "visible") openExt(u); }, 1500);
+    setTimeout(function () { if (!push && !gone && document.visibilityState === "visible") openExt(u); }, 1500);
     return Promise.resolve({ ok: true });
   };
   if (!window.__TT.mail) { var gb = $("gmail-conn-btn"); if (gb) { gb.disabled = true; gb.textContent = "준비 중"; } }
@@ -116,7 +121,7 @@
 
   // ── 메일 연결을 마치고 돌아왔을 때 · 알림을 눌러 들어왔을 때 ──
   // 메일 알림을 눌러 들어오면 메일 화면을 열고, 그 메일을 「메일을 누르면」 설정대로 바로 연다(카드를 누른 것과 같은 동작)
-  var fromPush = function (id) { if (!mailMode) openMail(); if (localStorage.getItem("ttPushOpen") !== "app" && /^[0-9a-f]{6,32}$/.test(id || "")) openMailItem(id); };
+  var fromPush = function (id) { if (!mailMode) openMail(); if (localStorage.getItem("ttPushOpen") !== "app" && /^[0-9a-f]{6,32}$/.test(id || "")) { pushAt = Date.now(); openMailItem(id); } };
   var q = /[?&]mail=([a-z-]+)/.exec(location.search), qid = (/[?&]id=([0-9a-f]+)/.exec(location.search) || [])[1];
   if (q) {
     history.replaceState(null, "", location.pathname);
