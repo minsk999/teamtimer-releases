@@ -1,0 +1,54 @@
+/* 작업타이머 모바일 — PC 화면(renderer/index.html) 위에 얹는 폰용 손질. PC 앱에는 실리지 않는다. */
+
+/* 창 틀 대신 폰 화면 전체 */
+.titlebar { display: none !important; }
+.app { height: 100dvh !important; padding-top: max(10px, env(safe-area-inset-top)); }
+.toast { bottom: calc(30px + env(safe-area-inset-bottom)) !important; }
+
+/* 팀원 칩 줄(PC 의 Q/E 넘기기 자리) */
+#board-nav { display: none !important; }
+.m-members { display: flex; gap: 7px; padding: 2px 14px 10px; overflow-x: auto; scrollbar-width: none; flex-shrink: 0; }
+.m-members::-webkit-scrollbar { display: none; }
+.m-chip { flex: 0 0 auto; height: 36px; padding: 0 15px; border-radius: 100px; border: var(--hairline) solid var(--line); background: var(--surface-2); color: var(--ink); font: inherit; font-size: 14px; font-weight: 600; letter-spacing: -0.02em; white-space: nowrap; cursor: pointer; }
+.m-chip.on { background: var(--pill); border-color: var(--pill); color: var(--pill-text); }
+.m-chip .me { font-weight: 500; opacity: .6; margin-left: 5px; font-size: 12px; }
+.m-ro { flex: 0 0 auto; align-self: center; font-size: 11.5px; font-weight: 600; color: var(--ink-3); margin-left: auto; padding-left: 6px; }
+
+/* 카드 — 제목 두 줄, 알람 글자·메모 전체 보이기(PC 는 마우스를 올려야 보였다) */
+.task-title { white-space: normal !important; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; font-size: 15px !important; line-height: 1.32; }
+.meta-alarm .al-t { display: inline !important; }
+.task-memo span { white-space: normal !important; }
+.check { width: 30px !important; height: 30px !important; }
+/* 편집·삭제 두 버튼 → 「⋯」 하나(누르면 아래 메뉴). 삭제 버튼은 숨기고 편집 버튼의 그림만 바꾼다. */
+.task .actions .act.del { display: none !important; }
+.task .actions .act { width: 40px !important; height: 40px !important; }
+.task .actions .act svg { display: none; }
+.task .actions .act::before { content: "\22EF"; font-size: 22px; line-height: 1; }
+
+/* 마우스를 올려야 나오던 버튼은 항상 보이게 */
+.mgmt-acts { opacity: 1 !important; max-width: 90px !important; }
+.mact { width: 34px !important; height: 34px !important; }
+
+/* 창 → 아래에서 올라오는 시트. 입력칸은 16px(아이폰이 화면을 확대하지 않게). */
+.overlay { align-items: flex-end !important; }
+.modal { width: 100vw !important; max-width: 100vw !important; max-height: 92dvh !important; border-radius: 26px 26px 0 0 !important; padding-bottom: env(safe-area-inset-bottom); }
+.modal::before { content: ""; display: block; width: 38px; height: 4px; border-radius: 4px; background: var(--line); margin: 9px auto -4px; flex-shrink: 0; }
+.modal .seg { gap: 5px; }
+.modal .seg-btn { padding-left: 9px; padding-right: 9px; }
+input, select, textarea { font-size: 16px !important; }
+
+/* 카드 메뉴 시트 */
+.m-sheet-bg { position: fixed; inset: 0; background: rgba(10,10,10,.45); z-index: 300; display: flex; align-items: flex-end; }
+.m-sheet { width: 100%; background: var(--surface); border-radius: 26px 26px 0 0; padding: 10px 14px calc(18px + env(safe-area-inset-bottom)); }
+.m-sheet::before { content: ""; display: block; width: 38px; height: 4px; border-radius: 4px; background: var(--line); margin: 0 auto 12px; }
+.m-sheet h4 { margin: 4px 8px 10px; font-size: 14px; font-weight: 600; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.m-sheet button { display: block; width: 100%; height: 54px; border: 0; background: none; text-align: left; padding: 0 10px; font: inherit; font-size: 16px; font-weight: 600; color: var(--ink); border-top: var(--hairline) solid var(--line); cursor: pointer; }
+.m-sheet button.red { color: var(--st-red, #FF3333); }
+
+/* 폰에 없는 것 숨김: PC 전용 설정, 메일(다음 단계) */
+.m-hide, .pill-btn.mail-btn, #upd-badge { display: none !important; }
+.m-acct { display: flex; align-items: center; gap: 9px; padding: 14px 16px; border-radius: 16px; background: var(--surface-2); border: var(--hairline) solid var(--line); font-size: 15px; font-weight: 600; }
+.m-acct small { font-weight: 500; color: var(--ink-3); font-size: 12.5px; margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.m-deny { position: fixed; inset: 0; z-index: 999; background: var(--bg); height: 100dvh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 0 32px; text-align: center; word-break: keep-all; }
+.m-deny b { font-size: 18px; } .m-deny span { color: var(--ink-3); font-size: 14px; } .m-deny p { color: var(--ink-3); font-size: 14px; line-height: 1.6; margin: 6px 0 0; }
