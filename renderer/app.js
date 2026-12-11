@@ -1726,7 +1726,7 @@
     if(document.activeElement && document.activeElement.blur) document.activeElement.blur();
     if(modalExitTimers[id]){ clearTimeout(modalExitTimers[id]); modalExitTimers[id] = null; }
     const back = modalReturnFocus[id]; modalReturnFocus[id] = null;
-    if (back && back.isConnected && back.focus) setTimeout(() => { if (!anyModalOpen()) back.focus(); }, 0);
+    if (back && back.isConnected && back.focus) setTimeout(() => { if (!anyModalOpen()) back.focus({ preventScroll: true }); }, 0);
     if(!el.classList.contains("show")){ el.classList.remove("closing"); return; }
     if(reducedMotion()){ el.classList.remove("show"); el.classList.remove("closing"); return; }
     el.classList.add("closing");
@@ -4032,6 +4032,9 @@
   // 메인 리스트에 적용
   attachOverlayScrollbar(document.getElementById("list"));
   attachOverlayScrollbar(document.getElementById("mail-view"));
+  // 타이머·메일 두 화면은 한 줄에 나란히 놓고 transform 으로만 넘긴다. 가려진 쪽 요소가 포커스를 받으면 브라우저가 이 틀을 옆으로 스크롤해
+  //   화면이 통째로 비어 보인다(머리말은 메일인데 본문이 빈 화면 — 2026-12-11 제보) → 옆 스크롤은 언제나 0 으로 되돌린다.
+  { const vp = document.querySelector(".pane-viewport"); if (vp) vp.addEventListener("scroll", () => { if (vp.scrollLeft) vp.scrollLeft = 0; }); }
 
   // ── 커스텀 툴팁 (네이티브 title 가로채기) ──
   (function(){
