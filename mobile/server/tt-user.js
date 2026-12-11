@@ -272,7 +272,7 @@ module.exports = function registerUser(app, deps, ctx) {
         const w = deps.workerOfEmail(email);
         if (w && w.left) { drop(email); continue; }   // 퇴사 처리된 사람 — 본인은 들어와 끊을 수도 없다. 명단에 아예 없는 경우는 지우지 않는다(명단을 못 읽은 것일 수 있다)
         if (!subsOf(email).length || !active(email)) continue;
-        let r; try { r = await listMail(email); } catch (e) { continue; }
+        let r; try { r = await listMail(email); } catch (e) { mailAt.set(email, now() + 50000); continue; }   // 실패하면 1분쯤 물러난다(구글 장애·끊긴 토큰을 10초마다 두드리지 않게)
         const u = U(email), mk = json(u.keys.alarmSettings).mailKinds || {};
         const allowed = r.messages.filter(m => m.unread && ((mailKind(m.subject) || {}).key ? mk[mailKind(m.subject).key] !== false : true));
         const seen = new Set(u.mailSeen || []), fresh = u.mailSeen ? allowed.filter(m => !seen.has(m.id)) : [];
