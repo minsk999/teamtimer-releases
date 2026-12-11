@@ -1495,6 +1495,31 @@
         </div>
       </div>
 
+      <!-- 폰 연동 — PC 앱에 서버 주소가 들어 있을 때만 app.js 가 보여준다(폰 웹판에서는 늘 숨김) -->
+      <div class="settings-divider" id="ttpc-divider" hidden></div>
+      <div class="field" id="field-ttpc" hidden>
+        <label>폰 연동</label>
+        <p class="setting-desc">폰 웹판과 마감 시간·알람·설정을 함께 써요. 브라우저에서 회사 Google 계정으로 로그인하면 연결돼요.</p>
+        <div class="gmail-conn">
+          <div class="gmail-conn-info">
+            <span class="gmail-dot" id="ttpc-dot"></span>
+            <span id="ttpc-text">연결 안 됨</span>
+          </div>
+          <button class="gmail-conn-btn" id="ttpc-btn" onclick="toggleTtPc()">연결</button>
+        </div>
+        <div class="mail-slider-row" id="ttpc-device-row" hidden>
+          <div class="mail-slider-head">
+            <span class="msl-label">알림 받을 기기</span>
+          </div>
+          <div class="seg" id="seg-ttpc-device">
+            <button class="seg-btn" data-val="both">PC와 폰 둘 다</button>
+            <button class="seg-btn" data-val="pc">PC만</button>
+            <button class="seg-btn" data-val="phone">폰만</button>
+          </div>
+          <p class="setting-desc" style="margin-top:7px;">「폰만」은 폰에서 알림을 켜 두었을 때만 적용돼요. 폰 알림이 꺼져 있으면 PC 에서 계속 알려요.</p>
+        </div>
+      </div>
+
       <div class="settings-divider"></div>
 
       <div class="field">

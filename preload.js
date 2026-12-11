@@ -53,6 +53,13 @@ contextBridge.exposeInMainWorld('timerAPI', {
   gmailIntranetLink: (id) => ipcRenderer.invoke('gmail-intranet-link', id),
   gmailTrash: (id) => ipcRenderer.invoke('gmail-trash', id),
 
+  // 폰 연동 — 설정 8종을 NAS 와 맞춘다(열쇠는 메인만 안다)
+  ttPcStatus: () => ipcRenderer.invoke('tt-pc-status'),
+  ttPcLink: () => ipcRenderer.invoke('tt-pc-link'),
+  ttPcUnlink: () => ipcRenderer.invoke('tt-pc-unlink'),
+  ttPcGet: () => ipcRenderer.invoke('tt-pc-get'),
+  ttPcSet: (key, value) => ipcRenderer.invoke('tt-pc-set', key, value),
+
   // 시작 시 자동 실행
   getAutostart: () => ipcRenderer.invoke('get-autostart'),
   setAutostart: (enabled) => ipcRenderer.invoke('set-autostart', enabled),

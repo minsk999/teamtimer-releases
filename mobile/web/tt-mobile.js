@@ -64,7 +64,8 @@
     + '<div class="opt-row" role="button" tabindex="0" onclick="ttPushToggle()"><div class="opt-text"><span class="opt-title">이 폰에서 알림 받기</span><span class="opt-desc" id="m-push-note"></span></div><div class="mh-toggle" id="m-push-toggle"><div class="mh-switch"></div></div></div>'
     + '<button class="m-test" id="m-push-test" onclick="ttPushTest()" hidden>테스트 알림 보내기</button>'
     + '<p class="setting-desc" style="margin-top:14px;">알림 받을 기기</p><div class="seg" id="seg-tt-device"><button class="seg-btn" data-val="both">PC와 폰 둘 다</button><button class="seg-btn" data-val="pc">PC만</button><button class="seg-btn" data-val="phone">폰만</button></div>'
-    + '<p class="m-note">지금은 폰에서 건 알람·마감 시간만 폰으로 와요. 「폰만」을 골라도 PC 앱 알림은 그대로 와요(PC 앱이 이 설정을 함께 쓰게 되는 다음 판부터 맞춰져요).</p></div><div class="settings-divider"></div>';
+    + '<p class="m-note">PC 앱 설정의 「폰 연동」에서 연결하면 PC 에서 건 알람도 폰으로 오고, 「폰만」일 때 PC 알림이 꺼져요(PC 앱 1.0.49부터). 연결하지 않은 PC 는 이 설정과 상관없이 알림이 와요.</p>'
+    + '<p class="m-note" id="m-pc-keys" hidden>연결된 PC <b id="m-pc-n"></b>대 · <a href="#" onclick="ttPcClear();return false">전부 끊기</a></p></div><div class="settings-divider"></div>';
   var fields = [].slice.call(document.querySelectorAll("#modal-settings .modal-body > .field"));
   var hide = function (el) { if (el) el.classList.add("m-hide"); };
   fields.forEach(function (f) {
@@ -100,6 +101,11 @@
     [].forEach.call(document.querySelectorAll("#seg-tt-device .seg-btn"), function (b) { b.classList.toggle("on", b.dataset.val === d); });
   }); };
   window.ttPushToggle = function () { P.isOn().then(function (on) { return on ? P.disable() : P.enable(); }).then(function (r) { if (r && r.ok === false) toast(r.error, "err"); paint(); }); };
+  // 연결된 PC(기기 열쇠) 수 보기 · 전부 끊기 — PC 를 잃어버렸을 때 폰에서 끊는다
+  var pcKeys = function (opt) { return fetch("/api/tt/pc-keys", Object.assign({ credentials: "same-origin", cache: "no-store" }, opt)).then(function (r) { return r.json(); }).catch(function () { return {}; }); };
+  var pcShow = function () { pcKeys().then(function (r) { var el = $("m-pc-keys"); if (el) { el.hidden = !(r.count > 0); $("m-pc-n").textContent = r.count || 0; } }); };
+  window.ttPcClear = function () { pcKeys({ method: "POST", headers: { "Content-Type": "application/json" }, body: '{"op":"clear"}' }).then(function (r) { toast(r.ok ? "연결된 PC 를 모두 끊었어요" : "끊지 못했어요", r.ok ? undefined : "err"); pcShow(); }); };
+  pcShow();
   window.ttPushTest = function () { P.test().then(function (r) { toast(r.ok ? "테스트 알림을 보냈어요" : r.error || "보내지 못했어요", r.ok ? undefined : "err"); }); };
   var seg = $("seg-tt-device"); if (seg) seg.addEventListener("click", function (e) { var b = e.target.closest(".seg-btn"); if (b) { localStorage.setItem("ttDevice", b.dataset.val); paint(); } });
   var os = window.openSettings; window.openSettings = function () { os.apply(this, arguments); paint(); };

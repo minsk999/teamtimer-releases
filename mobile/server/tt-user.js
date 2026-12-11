@@ -65,11 +65,12 @@ module.exports = function registerUser(app, deps, ctx) {
 
   // ── 저장 ──
   get('/api/tt/state', me => ({ ok: true, state: U(me.email).keys }));
-  post('/api/tt/state', (me, b) => {
+  const setKey = (email, b) => {   // 폰(/api/tt/state)과 PC 앱(/vendor/tt-pc.json)이 같은 검사를 쓴다
     if (!KEYS.includes(b.key) || typeof b.value !== 'string' || b.value.length > MAX_VALUE) return { ok: false, refused: true, error: '저장할 수 없는 값' };
-    U(me.email).keys[b.key] = b.value; saveState();
+    U(email).keys[b.key] = b.value; saveState();
     return { ok: true };
-  });
+  };
+  post('/api/tt/state', (me, b) => setKey(me.email, b));
 
   // ── 폰 푸시 ──
   const subsOf = email => pushDb.subs[email] || [];
@@ -98,8 +99,54 @@ module.exports = function registerUser(app, deps, ctx) {
   post('/api/tt/push/unsubscribe', (me, b) => { pushDb.subs[me.email] = subsOf(me.email).filter(x => x.endpoint !== b.endpoint); savePush(); return { ok: true }; });
   post('/api/tt/push/test', async me => { const n = await pushTo(me.email, { title: '작업 타이머', body: '이 폰으로 알림이 와요', tag: 'tt-test' }); return { ok: n > 0, sent: n, error: n ? undefined : '보낼 기기가 없거나 전송에 실패했어요' }; });
 
+  // ── PC 앱 연결(기기 열쇠) ── PC 앱에는 로그인 프록시 쿠키가 없다. 로그인된 브라우저가 한 번짜리 code 를 PC 의 127.0.0.1 로 넘기고, PC 앱이 그것을 열쇠로 바꾼다(PKCE).
+  //   열쇠는 해시만 state[메일].pcKeys 에 둔다(keys 밖이라 /api/tt/state·boot.js 에 안 실린다). 이 길로는 설정 8종만 — 시트 쓰기·메일은 열지 않는다.
+  //   /vendor/ 는 로그인 예외 경로라 who() 를 못 쓴다 — 요청마다 열쇠 → 메일 → 재직을 본다. 쿠키 인증이 아니라 Origin 은 보지 않는다.
+  //   pc-link 에 sec-fetch-site 검사를 두지 않는다 — 로그인 전이면 구글 로그인을 거쳐 돌아오므로 cross-site 로 온다. code 는 그 PC 의 127.0.0.1 로만 간다.
+  const sha = (s, enc) => crypto.createHash('sha256').update(String(s)).digest(enc);
+  const eq = (a, b) => crypto.timingSafeEqual(sha(a), sha(b));   // 길이가 달라도 던지지 않게 한 번 더 해시해 견준다
+  const TOKEN = /^[A-Za-z0-9_-]{16,128}$/, CODE_TTL = 120000, codes = new Map();   // code → { email, challenge, at } — 메모리에만
+  // shortcut: 확인 화면 없는 GET 이라 남의 사이트가 로그인된 사람을 이 주소로 보내 code 를 만들게 할 수 있다(그 code 는 그 사람 PC 의 127.0.0.1 로만 가고 verifier 없이는 못 쓴다 — 진행 중인 연결을 밀어내는 방해까지). 문제가 되면 「이 PC 를 연결할까요?」 확인 화면(같은 출처 POST)을 둔다.
+  app.get('/api/tt/pc-link', (req, res) => {
+    const me = who(req, res); if (!me) return;
+    const q = req.query, port = typeof q.port === 'string' && /^\d{4,5}$/.test(q.port) ? Number(q.port) : 0;
+    if (port < 1024 || port > 65535 || typeof q.state !== 'string' || !TOKEN.test(q.state) || typeof q.challenge !== 'string' || !TOKEN.test(q.challenge)) return res.status(400).json({ ok: false, error: '연결 요청이 올바르지 않아요' });
+    for (const [k, v] of codes) if (now() - v.at > CODE_TTL) codes.delete(k);
+    const mine = [...codes].filter(([, v]) => v.email === me.email);
+    if (mine.length >= 5) codes.delete(mine[0][0]);   // Map 은 넣은 순서 — 맨 앞이 가장 오래된 것
+    const code = crypto.randomBytes(32).toString('base64url');
+    codes.set(code, { email: me.email, challenge: q.challenge, at: now() });
+    noStore(res).redirect('http://127.0.0.1:' + port + '/?code=' + code + '&state=' + q.state);
+  });
+  app.post('/vendor/tt-pc.json', safe(async (req, res) => {
+    const no = () => noStore(res).status(404).json({ ok: false });   // 왜 안 되는지는 알려 주지 않는다
+    if (!/^application\/json/i.test(req.headers['content-type'] || '')) return no();
+    const b = req.body && typeof req.body === 'object' ? req.body : {};
+    if (b.op === 'claim') {
+      const c = typeof b.code === 'string' ? codes.get(b.code) : null; if (c) codes.delete(b.code);   // 맞든 틀리든 한 번 쓰면 끝
+      if (!c || now() - c.at > CODE_TTL || typeof b.verifier !== 'string' || !eq(sha(b.verifier, 'base64url'), c.challenge)) return no();
+      const w = active(c.email); if (!w) return no();
+      const k = crypto.randomBytes(32).toString('base64url'), u = U(c.email);
+      u.pcKeys = (u.pcKeys || []).concat({ h: sha(k, 'hex'), at: now() }).slice(-5); saveState();   // 한 사람 5대까지(오래된 것부터 밀려난다)
+      return noStore(res).json({ ok: true, key: k, email: c.email, name: ctx.hangul(w.name) });
+    }
+    const k = req.headers['x-tt-key'], h = typeof k === 'string' && k ? sha(k, 'hex') : '';   // 열쇠는 머리글로만(주소·본문은 로그에 남는다)
+    const email = h && Object.keys(state).find(e => (state[e].pcKeys || []).some(x => eq(x.h, h)));
+    if (!email) return no();
+    const w = deps.workerOfEmail(email), u = state[email];
+    if (w && w.left) { delete u.pcKeys; saveState(); }   // 퇴사 처리된 사람의 열쇠는 지운다(메일 토큰과 같은 규칙 — 명단에 아예 없으면 명단을 못 읽은 것일 수 있어 막기만 한다)
+    if (!w || w.left) return no();
+    if (b.op === 'get') return noStore(res).json({ ok: true, keys: u.keys, name: ctx.hangul(w.name), email, push: subsOf(email).length, mail: !!tokOf(email) });   // push·mail = 폰으로 실제 알림이 가는가(PC 가 「폰만」일 때 조용해도 되는지)
+    if (b.op === 'set') return noStore(res).json(setKey(email, { key: b.key, value: b.value }));
+    if (b.op === 'unlink') { u.pcKeys = u.pcKeys.filter(x => !eq(x.h, h)); saveState(); return noStore(res).json({ ok: true }); }
+    no();
+  }));
+  // 폰 쪽 관리 — 연결된 PC 수 보기 · 전부 끊기. 메일 연결 끊기(gmail/logout)와는 별개라 거기서는 PC 열쇠를 건드리지 않는다.
+  get('/api/tt/pc-keys', me => ({ ok: true, count: (U(me.email).pcKeys || []).length }));
+  post('/api/tt/pc-keys', (me, b) => { if (b.op !== 'clear') return { ok: false, error: '허용되지 않은 요청' }; delete U(me.email).pcKeys; saveState(); return { ok: true }; });
+
   // ── 메일(구글) ──
-  const key = crypto.createHash('sha256').update(Buffer.isBuffer(deps.secret) ? deps.secret : String(deps.secret || '')).update('tt-gmail').digest();
+  const key =crypto.createHash('sha256').update(Buffer.isBuffer(deps.secret) ? deps.secret : String(deps.secret || '')).update('tt-gmail').digest();
   const seal = obj => { const iv = crypto.randomBytes(12), c = crypto.createCipheriv('aes-256-gcm', key, iv); const ct = Buffer.concat([c.update(JSON.stringify(obj)), c.final()]); return Buffer.concat([iv, c.getAuthTag(), ct]).toString('base64'); };
   const open = s => { try { const b = Buffer.from(s, 'base64'), d = crypto.createDecipheriv('aes-256-gcm', key, b.subarray(0, 12)); d.setAuthTag(b.subarray(12, 28)); return JSON.parse(Buffer.concat([d.update(b.subarray(28)), d.final()]).toString()); } catch (e) { if (!open.warned) { open.warned = true; console.error('[tt] 메일 토큰을 풀지 못했어요 — secret(SHARE_SECRET)이 바뀌었으면 전원이 메일을 다시 연결해야 합니다'); } return null; } };
   // 구글 콘솔의 「JSON 다운로드」 파일({web:{client_id,client_secret}})을 이름만 바꿔 그대로 넣어도 된다(비밀 값을 손으로 옮겨 적지 않게).

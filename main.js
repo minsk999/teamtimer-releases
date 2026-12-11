@@ -6,7 +6,7 @@ const path = require('path');
 const http = require('http');
 const fs = require('fs');
 const crypto = require('crypto');
-const { cmpVer, isSafeUrl, tagFromReleaseUrl, pickMacAsset: pickMacAssetFor, digestOk, fitWinState, pendingVerdict, pendingWant, pendingHashOk } = require('./main-lib.js');   // 순수 함수(시험: test/main-lib.test.js)
+const { cmpVer, isSafeUrl, tagFromReleaseUrl, pickMacAsset: pickMacAssetFor, digestOk, fitWinState, pendingVerdict, pendingWant, pendingHashOk, nasOrigin, pcLinkUrl, pcLinkCode, pcSetOk, pcResult } = require('./main-lib.js');   // 순수 함수(시험: test/main-lib.test.js)
 const { execFile, spawn } = require('child_process');
 
 // ── Windows 알림 표시 이름/아이콘 ──
@@ -1192,6 +1192,117 @@ ipcMain.handle('gmail-login', async () => {
 });
 
 ipcMain.handle('gmail-logout', () => { clearTokens(); return { ok: true }; });
+
+// ─────────────────────────────────────────────
+//  폰 연동 — 설정 8종을 NAS 와 맞춘다(폰 웹판과 같은 값). 로그인 쿠키 대신 「기기 열쇠」로 인증한다.
+//  연결: 브라우저(로그인 프록시 뒤)에서 일회용 code 를 받아 → /vendor/tt-pc.json 에서 열쇠로 바꾼다(state + PKCE).
+//  ★로컬 열쇠는 서버가 「폐기됨」(404 + {"ok":false})이라고 답했을 때만 지운다 — 네트워크 오류·5xx·시간 초과로는 지우지 않는다.
+// ─────────────────────────────────────────────
+const TT_NAS = nasOrigin(SECRETS.TT_NAS_ORIGIN);   // 비었거나 https 가 아니면 기능 전체가 꺼진다
+function pcKeyPath() { return path.join(app.getPath('userData'), 'tt-pc-key.json'); }
+let pcKeyCache;   // undefined = 아직 안 읽음(또는 읽기 실패) · null = 연결 안 됨 · { key, email, name }
+function readPcKey() {
+  if (pcKeyCache !== undefined) return pcKeyCache;
+  let obj = null;
+  try {
+    obj = JSON.parse(fs.readFileSync(pcKeyPath(), 'utf8'));
+    if (obj && obj.enc) obj = JSON.parse(safeStorage.decryptString(Buffer.from(obj.enc, 'base64')));
+  } catch (e) {
+    if (fs.existsSync(pcKeyPath())) { logError('tt-pc-key-read', e); return null; }   // 읽기·복호화 실패를 굳히지 않는다 — 다음에 다시 읽는다
+  }
+  return (pcKeyCache = obj && obj.key ? obj : null);
+}
+function writePcKey(obj) {   // Gmail 토큰과 같은 방식: 윈도는 DPAPI, 맥은 평문 + 0600
+  pcKeyCache = obj;
+  try {
+    const data = canEncrypt() ? JSON.stringify({ enc: safeStorage.encryptString(JSON.stringify(obj)).toString('base64') }) : JSON.stringify(obj);
+    fs.writeFileSync(pcKeyPath(), data, { encoding: 'utf8', mode: 0o600 });
+    try { fs.chmodSync(pcKeyPath(), 0o600); } catch (e) {}
+  } catch (e) { logError('tt-pc-key-write', e); }
+}
+function clearPcKey() { pcKeyCache = null; try { fs.unlinkSync(pcKeyPath()); } catch (e) {} }
+
+// 열쇠는 헤더로만 보낸다. 리다이렉트는 따라가지 않는다(열쇠가 다른 주소로 새지 않게).
+async function ttPcPost(body, key) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 20000);
+  try {
+    const res = await fetch(TT_NAS + '/vendor/tt-pc.json', {
+      method: 'POST', redirect: 'manual', signal: ctrl.signal,
+      headers: Object.assign({ 'Content-Type': 'application/json' }, key ? { 'X-TT-Key': key } : {}),
+      body: JSON.stringify(body),
+    });
+    return pcResult(res.status, await res.text());
+  } catch (e) {
+    const timeout = !!(e && e.name === 'AbortError');
+    return { ok: false, timeout, error: timeout ? '응답 지연(타임아웃)' : '서버에 닿지 못했어요' };
+  } finally { clearTimeout(timer); }
+}
+// 연결된 열쇠로 부른다. 폐기됐다는 답이면 로컬 열쇠를 지운다(그 사이 다시 연결했으면 새 열쇠는 건드리지 않는다).
+let pcGoneAt = 0;
+async function ttPcCall(body) {
+  const k = TT_NAS && readPcKey();
+  if (!k) return { ok: false, gone: true, error: 'unlinked' };
+  const r = await ttPcPost(body, k.key);
+  // 폐기 응답 한 번으로는 지우지 않는다 — 서버는 명단을 잠깐 못 읽어도 같은 답을 준다. 1분 넘게 이어질 때만 지운다.
+  if (!r.gone) { if (r.ok) pcGoneAt = 0; return r; }
+  if (!pcGoneAt) pcGoneAt = Date.now();
+  if (Date.now() - pcGoneAt < 60000) return { ok: false, error: 'unlinked?' };
+  pcGoneAt = 0; if (readPcKey() === k) clearPcKey();
+  return r;
+}
+
+let pcLinkCancel = null;   // 진행 중인 연결(다시 누르면 앞의 것을 접는다)
+function startPcLink() {
+  if (pcLinkCancel) pcLinkCancel();
+  const state = crypto.randomBytes(16).toString('base64url');
+  const verifier = crypto.randomBytes(32).toString('base64url');
+  const challenge = crypto.createHash('sha256').update(verifier).digest('base64url');
+  const page = (h, p) => '<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"></head><body style="font-family:sans-serif;padding:40px;text-align:center;background:#fff"><h2>' + h + '</h2><p>' + p + '</p></body></html>';
+  return new Promise((resolve, reject) => {
+    let done = false, claiming = false;
+    const server = http.createServer(async (req, res) => {
+      const code = pcLinkCode(req.url, state);
+      if (!code || claiming) { res.statusCode = 400; res.end('bad request'); return; }   // 파비콘·다른 state·두 번째 요청
+      claiming = true;
+      const r = await ttPcPost({ op: 'claim', code, verifier });
+      const ok = !!(r && r.ok && typeof r.key === 'string' && r.key);
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(ok ? page('연결 완료', '이 창을 닫고 작업 타이머로 돌아가세요.') : page('연결하지 못했어요', '작업 타이머에서 다시 시도해 주세요.'));
+      if (done) return;   // 기다리는 사이 취소·시간 초과 — 받은 열쇠는 쓰지 않는다
+      cleanup();
+      if (!ok) return reject(new Error(r && r.timeout ? 'timeout' : 'claim-failed'));
+      writePcKey({ key: r.key, email: String(r.email || ''), name: String(r.name || '') });
+      resolve({ email: String(r.email || ''), name: String(r.name || '') });
+    });
+    function cleanup() { if (done) return; done = true; pcLinkCancel = null; try { server.close(); } catch (_) {} clearTimeout(timer); }
+    const timer = setTimeout(() => { cleanup(); reject(new Error('timeout')); }, 180000);   // 3분
+    pcLinkCancel = () => { cleanup(); reject(new Error('cancelled')); };
+    server.on('error', (e) => { cleanup(); reject(e); });
+    server.listen(0, '127.0.0.1', () => {
+      const url = pcLinkUrl(TT_NAS, server.address().port, state, challenge);
+      if (!url || !openUrl(url)) { cleanup(); reject(new Error('bad-link-url')); }
+    });
+  });
+}
+
+ipcMain.handle('tt-pc-status', () => {
+  const k = TT_NAS ? readPcKey() : null;
+  return { enabled: !!TT_NAS, linked: !!k, name: k ? k.name : '', email: k ? k.email : '' };
+});
+ipcMain.handle('tt-pc-link', async () => {
+  if (!TT_NAS) return { ok: false, error: 'no-secrets' };
+  try { return Object.assign({ ok: true }, await startPcLink()); }
+  catch (e) { return { ok: false, error: String((e && e.message) || e), timeout: !!(e && e.message === 'timeout') }; }
+});
+ipcMain.handle('tt-pc-unlink', async () => {
+  const k = TT_NAS && readPcKey();
+  if (k) { try { await ttPcPost({ op: 'unlink' }, k.key); } catch (e) {} }   // 서버가 실패해도 로컬 열쇠는 지운다
+  if (readPcKey() === k) clearPcKey();
+  return { ok: true };
+});
+ipcMain.handle('tt-pc-get', () => ttPcCall({ op: 'get' }));
+ipcMain.handle('tt-pc-set', (event, key, value) => pcSetOk(key, value) ? ttPcCall({ op: 'set', key, value }) : { ok: false, refused: true, error: 'bad-key' });
 
 // ── 윈도우/맥 시작 시 자동 실행 ──
 const LOGIN_ITEM_NAME = 'kr.co.adef.jakeop-timer';

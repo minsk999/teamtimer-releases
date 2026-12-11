@@ -359,6 +359,79 @@ const connect = async (t, email) => {
       ok("새 메일: 설정한 주기(60초)를 따른다", mid === 1 && t7.pushed.length === 2, [mid, t7.pushed.length]); }
     ok("구독: 문자열이 아닌 주소 거절", !push.validSub({ endpoint: [ps.sub.endpoint], keys: ps.sub.keys }));
   }
+  { // PC 앱 연결(기기 열쇠)
+    const t = mk(), me = "me@adef.co.kr", other = "other@adef.co.kr", PC = "POST /vendor/tt-pc.json";
+    const b64 = n => crypto.randomBytes(n).toString("base64url"), chal = v => crypto.createHash("sha256").update(v).digest("base64url");
+    const pc = (body, key, headers) => t.hit(PC, "", body, { headers: Object.assign({ "content-type": "application/json" }, key ? { "x-tt-key": key } : {}, headers || {}) });   // 로그인 메일도 Origin 도 없다
+    const link = async (email, verifier, q) => t.hit("GET /api/tt/pc-link", email, undefined, { query: Object.assign({ port: "50123", state: "S".repeat(24), challenge: chal(verifier) }, q || {}) });
+    const codeOf = r => new URL(r.redirect).searchParams.get("code");
+    const pair = async email => { const v = b64(32); return (await pc({ op: "claim", code: codeOf(await link(email, v)), verifier: v })).body.key; };
+
+    const v1 = b64(32); let r = await link(me, v1);
+    const u = new URL(r.redirect), code = u.searchParams.get("code");
+    ok("pc-link: 127.0.0.1 의 그 포트로 code·state 를 돌려보낸다", u.origin === "http://127.0.0.1:50123" && u.searchParams.get("state") === "S".repeat(24) && /^[\w-]{43}$/.test(code), r.redirect);
+    for (const [name, q] of [["포트가 숫자가 아님", { port: "80a" }], ["포트 1024 미만", { port: "1023" }], ["포트 65535 초과", { port: "65536" }], ["포트 배열", { port: ["50123"] }], ["state 짧음", { state: "abc" }], ["state 에 허용 밖 글자", { state: "a".repeat(20) + "&x=1" }], ["challenge 없음", { challenge: undefined }]]) {
+      r = await link(me, v1, q); ok("pc-link: " + name + " → 400", r.status === 400 && !r.redirect, r);
+    }
+    r = await link("stranger@adef.co.kr", v1); ok("pc-link: 명단 밖 403", r.status === 403 && !r.redirect, r);
+    r = await pc({ op: "claim", code, verifier: v1 });
+    const key = r.body.key;
+    ok("claim: 열쇠·이름·메일을 준다", r.body.ok === true && /^[\w-]{43}$/.test(key) && r.body.email === me && r.body.name === ME, r.body);
+    const saved = JSON.parse(t.F("tt-state.json"))[me].pcKeys;
+    ok("claim: 서버에는 열쇠의 해시만 남는다", saved.length === 1 && saved[0].h === crypto.createHash("sha256").update(key).digest("hex") && !t.F("tt-state.json").includes(key), saved);
+    r = await pc({ op: "claim", code, verifier: v1 }); ok("claim: 같은 code 두 번째는 404", r.status === 404 && r.body.ok === false && !r.body.key, r);
+    { const v = b64(32), c = codeOf(await link(me, v));
+      r = await pc({ op: "claim", code: c, verifier: b64(32) }); ok("claim: verifier 가 다르면 404", r.status === 404 && !r.body.key, r);
+      r = await pc({ op: "claim", code: c, verifier: v }); ok("claim: 틀린 verifier 로 한 번 쓴 code 는 맞는 것으로도 404", r.status === 404, r); }
+    { const v = b64(32), c = codeOf(await link(me, v)); t.clock.now += 120001;
+      r = await pc({ op: "claim", code: c, verifier: v }); ok("claim: 2분이 지난 code 는 404", r.status === 404, r); }
+    { const v = b64(32), c = codeOf(await link(me, v));
+      r = await t.hit(PC, "", { op: "claim", code: c, verifier: v }, { headers: { "content-type": "text/plain" } }); ok("JSON 이 아닌 본문 형식은 404", r.status === 404, r); }
+
+    await t.hit("POST /api/tt/state", me, { key: "taskTimes", value: '{"a":"10:00"}' });
+    r = await pc({ op: "get" }, key);
+    ok("get: 폰과 같은 저장값 · 이름 · 푸시 구독 수", r.body.ok === true && r.body.keys.taskTimes === '{"a":"10:00"}' && r.body.name === ME && r.body.email === me && r.body.push === 0 && r.headers["Cache-Control"] === "no-store", r);
+    await t.hit("POST /api/tt/push/subscribe", me, { sub: phone().sub });
+    ok("get: 폰 구독이 생기면 push 가 1", (await pc({ op: "get" }, key)).body.push === 1);
+    r = await pc({ op: "set", key: "ttDevice", value: "phone" }, key); ok("set: 저장", r.body.ok === true, r);
+    r = await t.hit("GET /api/tt/state", me); ok("set: 폰 쪽 state 에 반영된다", r.body.state.ttDevice === "phone", r.body);
+    ok("pcKeys 는 state 응답에도 boot.js 에도 없다", !JSON.stringify(r.body).includes("pcKeys") && !(await t.hit("GET /api/tt/boot.js", me, undefined, { headers: {} })).body.includes("pcKeys") && !JSON.stringify((await pc({ op: "get" }, key)).body).includes("pcKeys"));
+    r = await pc({ op: "set", key: "myName", value: "동료" }, key); ok("set: 목록 밖 키 거절(refused)", r.body.ok === false && r.body.refused === true, r);
+    r = await pc({ op: "set", key: "pcKeys", value: "[]" }, key); ok("set: pcKeys 는 키로 못 쓴다", r.body.refused === true, r);
+    r = await pc({ op: "set", key: "presets", value: "x".repeat(60001) }, key); ok("set: 너무 큰 값 거절", r.body.refused === true, r);
+    r = await pc({ op: "set", key: "presets", value: { a: 1 } }, key); ok("set: 문자열 아닌 값 거절", r.body.refused === true, r);
+    r = await pc({ op: "write", action: "deleteTask", row: 3 }, key); ok("모르는 op(시트 쓰기 등)는 404", r.status === 404, r);
+
+    r = await pc({ op: "get" }); ok("열쇠 없음 404", r.status === 404 && r.body.ok === false && !r.body.keys, r);
+    r = await pc({ op: "get" }, b64(32)); ok("틀린 열쇠 404", r.status === 404 && !r.body.keys, r);
+    r = await pc({ op: "get", key, "x-tt-key": key }); ok("열쇠를 본문에 넣으면 404", r.status === 404 && !r.body.keys, r);
+    r = await t.hit(PC, "", { op: "get" }, { headers: { "content-type": "application/json" }, query: { key, "x-tt-key": key } }); ok("열쇠를 주소에 넣으면 404", r.status === 404, r);
+    r = await pc({ op: "get" }, saved[0].h); ok("저장된 해시를 열쇠로 내도 404", r.status === 404, r);
+
+    const key2 = await pair(other);
+    ok("남의 열쇠로는 그 사람 것만 보인다", (await pc({ op: "get" }, key2)).body.email === other && (await pc({ op: "get" }, key2)).body.keys.taskTimes === undefined);
+    const was = ROSTER[other];
+    delete ROSTER[other]; r = await pc({ op: "get" }, key2); ok("명단에서 빠진 사람의 열쇠 404", r.status === 404 && !r.body.keys, r);
+    ROSTER[other] = was; ok("명단에 돌아오면 그 열쇠가 다시 통한다(명단을 못 읽은 것일 수 있어 지우지 않는다)", (await pc({ op: "get" }, key2)).body.ok === true);
+    { const v = b64(32), c = codeOf(await link(other, v)); delete ROSTER[other];
+      r = await pc({ op: "claim", code: c, verifier: v }); ok("claim: 그 사이 명단에서 빠졌으면 404", r.status === 404 && !r.body.key, r); ROSTER[other] = was; }
+    ROSTER[other] = { name: OTHER, left: true }; r = await pc({ op: "get" }, key2); ROSTER[other] = was;
+    ok("퇴사 처리된 사람의 열쇠 404 · 열쇠를 지운다", r.status === 404 && !JSON.parse(t.F("tt-state.json"))[other].pcKeys && (await pc({ op: "get" }, key2)).status === 404, r);
+
+    r = await t.hit("GET /api/tt/pc-keys", me); ok("pc-keys: 연결된 PC 수", r.body.ok === true && r.body.count === 1, r.body);
+    const keys = [key]; for (let i = 0; i < 5; i++) { t.clock.now += 1000; keys.push(await pair(me)); }
+    ok("여섯 번째 열쇠가 첫 열쇠를 밀어낸다", (await pc({ op: "get" }, keys[0])).status === 404 && (await pc({ op: "get" }, keys[1])).body.ok === true && (await pc({ op: "get" }, keys[5])).body.ok === true && (await t.hit("GET /api/tt/pc-keys", me)).body.count === 5);
+    r = await pc({ op: "unlink" }, keys[5]);
+    ok("unlink: 그 열쇠만 지운다", r.body.ok === true && (await pc({ op: "get" }, keys[5])).status === 404 && (await pc({ op: "get" }, keys[4])).body.ok === true && (await t.hit("GET /api/tt/pc-keys", me)).body.count === 4);
+    r = await t.hit("POST /api/tt/pc-keys", me, { op: "clear" }, { headers: { "content-type": "application/json", origin: "https://nas.test:8443" } }); ok("pc-keys clear: 다른 출처 403", r.status === 403, r);
+    r = await t.hit("POST /api/tt/pc-keys", me, { op: "x" }); ok("pc-keys: 모르는 op 거절", r.body.ok === false && (await t.hit("GET /api/tt/pc-keys", me)).body.count === 4, r);
+    r = await t.hit("POST /api/tt/pc-keys", me, { op: "clear" });
+    ok("pc-keys clear: 전부 끊긴다", r.body.ok === true && (await t.hit("GET /api/tt/pc-keys", me)).body.count === 0 && (await pc({ op: "get" }, keys[4])).status === 404 && (await pc({ op: "get" }, keys[1])).status === 404);
+    ok("메일 연결 끊기는 PC 열쇠를 건드리지 않는다", await (async () => { const k = await pair(me); await t.hit("POST /api/tt/gmail/logout", me, {}); return (await pc({ op: "get" }, k)).body.ok === true; })());
+    { const v = b64(32), cs = []; for (let i = 0; i < 6; i++) cs.push(codeOf(await link(me, v)));
+      ok("code 는 사람당 다섯 개까지 — 여섯 번째가 첫 번째를 버린다", (await pc({ op: "claim", code: cs[0], verifier: v })).status === 404 && (await pc({ op: "claim", code: cs[5], verifier: v })).body.ok === true); }
+    { const g = await pc({ op: "get" }, await pair(me)); ok("get: 폰으로 알림이 가는지(push·mail)를 알려 준다", g.body.ok && g.body.mail === false && typeof g.body.push === "number", g.body); }
+  }
   console.log(fail ? "\n실패 " + fail + "건" : "\n전부 통과");
   process.exit(fail ? 1 : 0);
 })().catch(e => { console.error(e); process.exit(1); });

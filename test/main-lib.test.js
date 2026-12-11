@@ -60,5 +60,28 @@ eq('tag 다른 저장소', L.tagFromReleaseUrl('https://github.com/evil/teamtime
 eq('tag 다른 호스트', L.tagFromReleaseUrl('https://evil.com/minsk999/teamtimer-releases/releases/tag/v9.9.9'), '');
 eq('tag 이상한 태그', L.tagFromReleaseUrl('https://github.com/minsk999/teamtimer-releases/releases/tag/latest'), '');
 eq('tag 빈 값', L.tagFromReleaseUrl(null), '');
+// 폰 연동 — 가짜 주소만 쓴다
+eq('nasOrigin https', L.nasOrigin('https://nas.test/'), 'https://nas.test');
+eq('nasOrigin 포트·경로', L.nasOrigin(' https://nas.test:8443/x?y=1 '), 'https://nas.test:8443');
+eq('nasOrigin http 는 안 씀', L.nasOrigin('http://nas.test'), '');
+eq('nasOrigin 계정 정보', L.nasOrigin('https://a:b@nas.test'), '');
+eq('nasOrigin 빈 값', [L.nasOrigin(''), L.nasOrigin(undefined), L.nasOrigin('nas.test')], ['', '', '']);
+const ST = 'abcdefghijklmnop', CH = 'A_-45678901234567890123456789012345678901234';
+eq('pcLinkUrl', L.pcLinkUrl('https://nas.test', 50123, ST, CH), 'https://nas.test/api/tt/pc-link?port=50123&state=' + ST + '&challenge=' + CH);
+eq('pcLinkUrl 포트 범위', [L.pcLinkUrl('https://nas.test', 80, ST, CH), L.pcLinkUrl('https://nas.test', 65536, ST, CH), L.pcLinkUrl('https://nas.test', '50123', ST, CH)], ['', '', '']);
+eq('pcLinkUrl state·challenge 모양', [L.pcLinkUrl('https://nas.test', 50123, 'short', CH), L.pcLinkUrl('https://nas.test', 50123, ST, CH + '&x=1')], ['', '']);
+eq('pcLinkUrl 주소 없음', L.pcLinkUrl('', 50123, ST, CH), '');
+eq('pcLinkCode', L.pcLinkCode('/?code=' + CH + '&state=' + ST, ST), CH);
+eq('pcLinkCode state 다름', L.pcLinkCode('/?code=' + CH + '&state=' + ST + 'x', ST), null);
+eq('pcLinkCode code 없음·모양 아님', [L.pcLinkCode('/?state=' + ST, ST), L.pcLinkCode('/?code=a%20b&state=' + ST, ST), L.pcLinkCode('/favicon.ico', ST)], [null, null, null]);
+eq('pcSetOk', [L.pcSetOk('ttDevice', 'phone'), L.pcSetOk('myName', 'x'), L.pcSetOk('presets', [1]), L.pcSetOk('__proto__', 'x')], [true, false, false, false]);
+eq('pcResult 200', L.pcResult(200, '{"ok":true,"keys":{}}'), { ok: true, keys: {} });
+eq('pcResult 404 계약 본문 = 폐기', L.pcResult(404, '{"ok":false}'), { ok: false, gone: true, error: 'unlinked' });
+eq('pcResult 404 다른 본문은 폐기 아님', [L.pcResult(404, '<html>Not Found</html>').gone, L.pcResult(404, '').gone], [undefined, undefined]);
+eq('pcResult 5xx 는 폐기 아님', L.pcResult(502, 'Bad Gateway'), { ok: false, error: 'HTTP 502' });
+eq('pcResult 302(로그인 화면)', L.pcResult(302, ''), { ok: false, error: 'HTTP 302' });
+eq('pcResult 413 = 거절', L.pcResult(413, '').refused, true);
+eq('pcResult 400 refused 본문', L.pcResult(400, '{"ok":false,"refused":true,"error":"x"}').refused, true);
+eq('pcResult 200 본문 깨짐', L.pcResult(200, 'null').ok, false);
 console.log(`${n - fail} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

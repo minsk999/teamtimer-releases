@@ -45,6 +45,7 @@ jobs:
             GMAIL_CLIENT_ID: "${{ secrets.GMAIL_CLIENT_ID }}",
             GMAIL_CLIENT_SECRET: "${{ secrets.GMAIL_CLIENT_SECRET }}",
             HOLIDAY_SERVICE_KEY: "${{ secrets.HOLIDAY_SERVICE_KEY }}",
+            TT_NAS_ORIGIN: "${{ secrets.TT_NAS_ORIGIN }}",
           };
           EOF
 

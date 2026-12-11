@@ -77,4 +77,42 @@ function tagFromReleaseUrl(loc) {
   return m ? m[1] : '';
 }
 
-module.exports = { cmpVer, isSafeUrl, tagFromReleaseUrl, pickMacAsset, digestOk, fitWinState, pendingVerdict, pendingWant, pendingHashOk };
+// ── 폰 연동(PC 앱 ↔ NAS 의 /vendor/tt-pc.json) ──
+const TT_SYNC_KEYS = ['taskTimes', 'taskAlarms', 'alarmSettings', 'workHours', 'mailSettings', 'presets', 'statusColors', 'ttDevice'];
+const TT_TOKEN_RE = /^[A-Za-z0-9_-]{16,128}$/;
+
+// build-secrets 의 TT_NAS_ORIGIN → 'https://호스트[:포트]'. https 가 아니거나 계정 정보가 붙었으면 빈 값(기능 꺼짐).
+function nasOrigin(raw) {
+  let u; try { u = new URL(String(raw || '').trim()); } catch (e) { return ''; }
+  return u.protocol === 'https:' && u.hostname && !u.username && !u.password ? u.origin : '';
+}
+
+// 브라우저로 여는 연결 주소. 값이 계약(포트 1024~65535, state·challenge 16~128자 base64url)에 안 맞으면 빈 값.
+function pcLinkUrl(origin, port, state, challenge) {
+  if (!origin || !Number.isInteger(port) || port < 1024 || port > 65535 || !TT_TOKEN_RE.test(state) || !TT_TOKEN_RE.test(challenge)) return '';
+  return origin + '/api/tt/pc-link?' + new URLSearchParams({ port: String(port), state, challenge });
+}
+
+// 수신기로 돌아온 요청에서 code 를 꺼낸다. state 가 다르거나 code 모양이 아니면 null.
+function pcLinkCode(reqUrl, state) {
+  let u; try { u = new URL(String(reqUrl), 'http://127.0.0.1'); } catch (e) { return null; }
+  const code = u.searchParams.get('code') || '';
+  return u.pathname === '/' && state && u.searchParams.get('state') === state && TT_TOKEN_RE.test(code) ? code : null;
+}
+
+// set 으로 올려도 되는 값인가 — 8종 키 + 문자열
+function pcSetOk(key, value) { return TT_SYNC_KEYS.indexOf(key) >= 0 && typeof value === 'string'; }
+
+// 서버 응답(상태 코드·본문) → 앱이 쓰는 모양. gone = 열쇠가 폐기됨(로컬 열쇠를 지워도 되는 유일한 경우).
+// ★404 라도 본문이 계약의 {"ok":false} 일 때만 gone 이다 — 프록시·서버 교체 중의 다른 404(HTML)로 연결을 끊지 않는다.
+function pcResult(status, text) {
+  let j = null; try { j = JSON.parse(text); } catch (e) {}
+  const obj = j && typeof j === 'object' && !Array.isArray(j) ? j : null;
+  if (status === 404) return obj && obj.ok === false ? { ok: false, gone: true, error: 'unlinked' } : { ok: false, error: 'HTTP 404' };
+  if (status === 413) return { ok: false, refused: true, error: '값이 너무 커요' };
+  if (status < 200 || status > 299) return obj && obj.ok === false && obj.refused ? obj : { ok: false, error: 'HTTP ' + status };
+  return obj || { ok: false, error: '응답 파싱 실패' };
+}
+
+module.exports = { cmpVer, isSafeUrl, tagFromReleaseUrl, pickMacAsset, digestOk, fitWinState, pendingVerdict, pendingWant, pendingHashOk,
+  TT_SYNC_KEYS, nasOrigin, pcLinkUrl, pcLinkCode, pcSetOk, pcResult };

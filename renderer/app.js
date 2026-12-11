@@ -8,6 +8,177 @@
   function logError(where, e){ try { if (window.timerAPI && window.timerAPI.logError) window.timerAPI.logError(where + ": " + String((e && (e.stack || e.message)) || e).slice(0, 2000)); } catch (_) {} }
   const $ = id => document.getElementById(id);
 
+  // ── 폰 연동(PC 앱 전용) ── 설정 8종을 NAS 에 두고 폰 웹판과 함께 쓴다. 규칙은 폰(mobile/web/tt-shim.js)과 같다:
+  //   받기 = 서버 값으로 맞추되 아직 못 올린 키(dirty)는 덮지 않고 올린다 · 서버에 없고 여기에만 있는 키는 올린다 ·
+  //   알람 소리 파일과 그 선택(TTPC_LOCAL)은 기기마다 따로(올릴 때 떼고, 받을 때 이 PC 의 값을 다시 얹는다).
+  //   폰 웹판은 자체 동기화가 있으므로 여기서는 아무 일도 하지 않는다 — shim 의 timerAPI 는 없는 함수도 함수로 답하므로 platform 으로 가른다.
+  //   통신은 전부 메인(IPC)이 한다(렌더러 CSP 가 connect-src 'none').
+  const TTPC_SYNC = ["taskTimes", "taskAlarms", "alarmSettings", "workHours", "mailSettings", "presets", "statusColors", "ttDevice"];
+  const TTPC_LOCAL = ["customSoundData", "customSoundName", "soundType"];
+  const ttPcApi = (window.timerAPI && window.timerAPI.platform !== "web" && typeof window.timerAPI.ttPcGet === "function" && typeof Storage !== "undefined") ? window.timerAPI : null;
+  // known = 서버가 가진 값(마지막으로 받았거나 올린 것) · push = 그 사람의 폰 푸시 구독 수 · gen = 올리기가 끝날 때마다 +1(받는 사이 끝난 올리기를 알아챈다)
+  const ttPc = { on: false, linked: false, name: "", push: 0, busy: false, later: 0, gen: 0, dirty: {}, known: {}, stuck: {}, timers: {} };
+  const ttPcRawSet = ttPcApi ? Storage.prototype.setItem : null;
+  function ttPcPut(k, v){ ttPcRawSet.call(localStorage, k, v); }   // 올릴 것으로 표시하지 않고 쓴다(받은 값·내부 기록)
+  function ttPcParse(v){ try { const o = JSON.parse(v); return o && typeof o === "object" && !Array.isArray(o) ? o : null; } catch(e){ return null; } }
+  function ttPcSlim(k, v){ const o = k === "alarmSettings" && ttPcParse(v); if(!o) return v; TTPC_LOCAL.forEach(f => { delete o[f]; }); return JSON.stringify(o); }
+  function ttPcFat(k, v){
+    const o = k === "alarmSettings" && ttPcParse(v), mine = o && ttPcParse(localStorage.getItem(k)); if(!o) return v;
+    if(mine) TTPC_LOCAL.forEach(f => { if(f in mine) o[f] = mine[f]; });
+    return JSON.stringify(o);
+  }
+  function ttPcSaveDirty(){ try { ttPcPut("ttDirty", JSON.stringify(Object.keys(ttPc.dirty))); } catch(e){} }
+  // 「폰만」이면 이 PC 는 OS 알림·소리를 내지 않는다. ★연결이 안 돼 있으면 무시(끊은 PC 가 영영 조용해지지 않게),
+  //   폰 구독이 0 이어도 무시(아무 데서도 안 울리는 상태 방지 — 시작 직후 아직 못 받았을 때도 0 이라 울린다).
+  //   서버는 알람 방식의 「알림」이 꺼져 있으면 푸시를 안 보낸다 → 그때도 PC 가 울린다.
+  function ttPcQuiet(){ try { return ttPc.linked && ttPc.push > 0 && localStorage.getItem("ttDevice") === "phone" && (ttPcParse(localStorage.getItem("alarmSettings")) || {}).notify !== false; } catch(e){ return false; } }
+  function ttPcGone(){   // 서버가 열쇠를 버렸다(폰에서 폐기·명단에서 빠짐) — 메인이 로컬 열쇠를 이미 지웠다
+    const was = ttPc.linked;
+    ttPc.linked = false; ttPc.push = 0; ttPc.dirty = {}; ttPc.known = {}; ttPcSaveDirty();
+    renderTtPc();
+    if(was) toast("폰 연동이 풀렸어요 — 설정에서 다시 연결해 주세요", "err");
+  }
+  function ttPcPush(k){
+    clearTimeout(ttPc.timers[k]); delete ttPc.timers[k]; delete ttPc.stuck[k];
+    const v = localStorage.getItem(k); if(!ttPc.linked || v == null) return;
+    return ttPcMerge(k).then(go => { if(go === false) return;
+    const body = ttPcSlim(k, localStorage.getItem(k));
+    return ttPcApi.ttPcSet(k, body).then(r => {
+      ttPc.gen++;
+      if(r && r.ok){ ttPc.known[k] = body; if(ttPcSlim(k, localStorage.getItem(k) || "") === body){ delete ttPc.dirty[k]; ttPcSaveDirty(); } }
+      else if(r && r.gone) ttPcGone();
+      else if(r && r.refused){   // 서버가 분명히 거절(너무 큼) — 다시 올리지 않되, 이 PC 의 값이 서버 값으로 덮여 사라지지도 않게 받기에서 건너뛴다(stuck)
+        delete ttPc.dirty[k]; ttPcSaveDirty(); ttPc.stuck[k] = 1;   // shortcut: 메모리에만 — 앱을 다시 켜면 서버 값을 받는다
+        if(!ttPc.told){ ttPc.told = 1; toast("설정 하나가 너무 커서 폰과 맞추지 못했어요", "err"); }
+      }
+      // 그 밖(네트워크·5xx·시간 초과)은 dirty 로 남겨 다음 받기 때 다시 올린다
+    }); }).catch(() => {});
+  }
+  // 마감 시간·알람 표는 통째로 저장된다 — 며칠 떠 있던 PC 의 낡은 표가 폰에서 건 알람을 지우지 않게, 올리기 직전에 서버 표를 받아 항목 단위로 합친다
+  //   (서버 표가 바탕 · 마지막으로 알던 서버 값과 달라진 내 항목만 덮고 · 내가 지운 항목만 뺀다). false = 지금은 올리지 않는다(dirty 유지).
+  async function ttPcMerge(k){
+    if(k !== "taskTimes" && k !== "taskAlarms") return true;
+    const r = await ttPcApi.ttPcGet();
+    if(r && r.gone){ ttPcGone(); return false; }
+    if(!r || !r.ok || !r.keys || !ttPc.linked) return false;
+    const srv = ttPcParse(r.keys[k]), mine = ttPcParse(localStorage.getItem(k)), base = ttPcParse(ttPc.known[k]) || {};
+    if(!srv || !mine) return true;
+    const out = Object.assign({}, srv), same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    Object.keys(mine).forEach(id => { if(!same(mine[id], base[id])) out[id] = mine[id]; });
+    Object.keys(base).forEach(id => { if(!(id in mine)) delete out[id]; });
+    ttPc.known[k] = r.keys[k];
+    const s = JSON.stringify(out);
+    if(s !== localStorage.getItem(k)){ ttPcPut(k, s); ttPcReload([k]); }
+    return true;
+  }
+  function ttPcFlush(){ ttPcSaveDirty(); Object.keys(ttPc.dirty).forEach(k => { ttPcPush(k); }); }
+  async function ttPcPull(){
+    if(!ttPcApi || !ttPc.linked || ttPc.busy) return;
+    clearTimeout(ttPc.later); ttPc.busy = true;
+    try {
+      const gen = ttPc.gen, r = await ttPcApi.ttPcGet();
+      if(r && r.gone) return ttPcGone();
+      if(!r || !r.ok || !r.keys || !ttPc.linked) return;
+      // 받는 사이 끝난 올리기가 있으면 이 응답은 그 전 값일 수 있다 — 버리고 다시 받는다
+      if(gen !== ttPc.gen){ ttPc.later = setTimeout(ttPcPull, 1000); return; }
+      ttPc.push = Number(r.push) || 0; ttPc.mail = !!r.mail;
+      if(r.name) ttPc.name = String(r.name);
+      const st = r.keys, has = k => typeof st[k] === "string";
+      TTPC_SYNC.forEach(k => { if(!has(k) && localStorage.getItem(k) != null) ttPc.dirty[k] = 1; });   // 서버에 없고 PC 에만 있다 → 올린다
+      const moved = TTPC_SYNC.some(k => !ttPc.dirty[k] && !ttPc.stuck[k] && has(k) && st[k] !== ttPc.known[k]);
+      // 편집 중이면 받지 않고 미룬다(값을 먼저 받아 두면 「바뀐 것 없음」이 돼 영영 다시 안 그린다). 올리기는 미루지 않는다.
+      //   방금 연결했으면 미루지 않는다(연결은 설정 창 안에서 한다 — 미루면 [저장]이 폰의 값을 PC 값으로 덮는다).
+      const fresh = localStorage.getItem("ttPcFresh") === "1";
+      if(moved && !fresh && isEditingNow()){ ttPcFlush(); ttPc.wait = Math.min(60000, (ttPc.wait || 2500) * 2); ttPc.later = setTimeout(ttPcPull, ttPc.wait); return; }
+      ttPc.wait = 0;
+      // 방금 연결한 PC: 마감 시간·알람 표는 서버 것으로 갈아치우지 않고 합친다(같은 작업은 서버 값) — 몇 달 쌓인 PC 의 표가 폰의 표로 지워지지 않게
+      const merge = fresh, changed = [];
+      if(moved || merge) TTPC_SYNC.forEach(k => {
+        if(!has(k)) return;
+        ttPc.known[k] = st[k];
+        if(ttPc.dirty[k] || ttPc.stuck[k]) return;
+        let v = ttPcFat(k, st[k]);
+        if(merge && (k === "taskTimes" || k === "taskAlarms")){
+          const a = ttPcParse(localStorage.getItem(k)), b = ttPcParse(st[k]);
+          if(a && b){ v = JSON.stringify(Object.assign({}, a, b)); if(v !== st[k]) ttPc.dirty[k] = 1; }
+        }
+        if(localStorage.getItem(k) !== v){ ttPcPut(k, v); changed.push(k); }
+      });
+      if(merge) localStorage.removeItem("ttPcFresh");
+      ttPcFlush();
+      if(changed.length) ttPcReload(changed);
+    } catch(e){ logError("tt-pc-pull", e); }
+    finally { ttPc.busy = false; }
+  }
+  // 시작: 8종 키의 저장을 한 곳에서 감지해 600ms 뒤 올리고(연결됐을 때만), 연결돼 있으면 서버 값을 받는다
+  function ttPcStart(){
+    if(!ttPcApi) return;
+    try { (JSON.parse(localStorage.getItem("ttDirty")) || []).forEach(k => { if(TTPC_SYNC.indexOf(k) >= 0) ttPc.dirty[k] = 1; }); } catch(e){}
+    Storage.prototype.setItem = function(k, v){
+      ttPcRawSet.call(this, k, v);
+      if(this !== localStorage || !ttPc.linked || TTPC_SYNC.indexOf(k) < 0) return;
+      if(!ttPc.dirty[k] && ttPcSlim(k, String(v)) === ttPc.known[k]) return;   // 서버와 같은 값을 다시 쓴 것
+      if(k !== "ttDevice" && localStorage.getItem("ttPcFresh") === "1") return;   // 연결 직후 첫 받기 전 — 서버 값이 이긴다(표 두 개는 첫 받기가 합쳐 올린다)
+      ttPc.dirty[k] = 1; ttPcSaveDirty();
+      clearTimeout(ttPc.timers[k]); ttPc.timers[k] = setTimeout(() => { ttPcPush(k); }, 600);
+    };
+    return ttPcApi.ttPcStatus().then(st => {
+      ttPc.on = !!(st && st.enabled); ttPc.linked = ttPc.on && !!st.linked; ttPc.name = (st && st.name) || "";
+      if(!ttPc.linked){ ttPc.dirty = {}; ttPcSaveDirty(); }
+      renderTtPc();
+      return ttPcPull();
+    }).catch(e => { logError("tt-pc-start", e); });
+  }
+  // ── 폰 연동: 화면 ── (여기부터는 앱의 변수·화면을 만진다. 위 블록은 test/ttpc.test.js 가 그대로 떼어 돌린다)
+  // 받은 값으로 바뀐 키만 변수에 다시 넣고 다시 그린다(창을 새로 열 수 없다 — will-navigate 가 막는다)
+  function ttPcReload(keys){
+    const has = k => keys.indexOf(k) >= 0, obj = k => ttPcParse(localStorage.getItem(k));
+    if(has("taskTimes")) taskTimes = obj("taskTimes") || {};
+    if(has("taskAlarms")) taskAlarms = obj("taskAlarms") || {};
+    if(has("taskTimes") || has("taskAlarms")) firedAlarms.clear();   // 폰에서 바꾼 마감·알람이 새 시각에 다시 울리게(이미 지난 것은 checkAlarms 가 다시 표시만 한다)
+    if((has("taskTimes") || has("taskAlarms")) && allMembersData && allMembersData.length) applyView(viewName || getMyName());   // 표가 아직 없으면 곧 올 첫 동기화가 새 값으로 그린다
+    if(has("alarmSettings")){ const a = obj("alarmSettings"); if(a){ alarmSettings = { ...alarmSettings, ...a }; renderMailList(); setMailBadge(); } }
+    if(has("presets")){ try { const p = JSON.parse(localStorage.getItem("presets")); if(Array.isArray(p) && p.length) PRESETS = p; } catch(e){} }
+    if(has("workHours")){ workHours = parseWorkHours(localStorage.getItem("workHours")); workCfg = makeCfg(workHours); tick(); }
+    if(has("mailSettings")){ mailSettings = loadMailSettings(); mailLatestFirst = mailSettings.sort === "latest"; paintMailSort(); restartMailPoll(); if(mailMode) renderMailList(); }
+    if(has("statusColors")){ statusColors = cleanColors(obj("statusColors")); applyStatusColors(); }
+    if(typeof modalShown === "function" && modalShown($("modal-settings"))){   // 설정 창이 열린 채 받았다(연결 직후) — 창이 붙잡은 사본도 새 값으로
+      draftPresets = JSON.parse(JSON.stringify(PRESETS)); draftAlarm = { ...alarmSettings, mailKinds: { ...(alarmSettings.mailKinds || {}) } }; draftWork = { ...workHours };
+      renderPresetList(); renderWorkHours(); syncSegments(); syncMailSliders(); renderStatusColors();
+    }
+  }
+  function renderTtPc(){
+    const f = $("field-ttpc"); if(!f) return;
+    f.hidden = $("ttpc-divider").hidden = !ttPc.on;
+    $("ttpc-dot").classList.toggle("on", ttPc.linked);
+    $("ttpc-text").textContent = ttPc.linked ? (ttPc.name ? ttPc.name + " 님으로 연결됨" : "연결됨") : "연결 안 됨";
+    const btn = $("ttpc-btn"); btn.textContent = ttPc.linked ? "연결 끊기" : "연결"; btn.classList.toggle("disconnect", ttPc.linked);
+    $("ttpc-device-row").hidden = !ttPc.linked;
+    const d = localStorage.getItem("ttDevice");
+    setSeg("seg-ttpc-device", d === "pc" || d === "phone" ? d : "both");
+  }
+  async function toggleTtPc(){
+    if(!ttPcApi || !ttPc.on) return;
+    if(ttPc.linked){
+      await ttPcApi.ttPcUnlink();
+      ttPc.linked = false; ttPc.push = 0; ttPc.dirty = {}; ttPc.known = {}; ttPcSaveDirty();
+      toast("폰 연동을 끊었어요");
+    } else {
+      toast("브라우저에서 로그인해 주세요…");
+      const r = await ttPcApi.ttPcLink();
+      if(r && r.ok){
+        ttPc.linked = true; ttPc.name = r.name || ""; ttPc.dirty = {}; ttPc.known = {}; ttPcSaveDirty();
+        localStorage.setItem("ttPcFresh", "1");
+        toast("폰 연동 완료");
+        ttPcPull();   // 설정 창이 열려 있으면 닫힌 뒤에 받는다
+      } else if(!r || r.error !== "cancelled"){
+        if(r && r.error && r.error !== "timeout" && r.error !== "claim-failed") logError("tt-pc-link", r.error);
+        toast(r && r.error === "timeout" ? "연결이 시간 초과됐어요 — 다시 시도해 주세요" : "폰 연동에 실패했어요 — 잠시 뒤 다시 시도해 주세요", "err");
+      }
+    }
+    renderTtPc();
+  }
+
   // 아이콘
   const IC = {
     edit: '<svg viewBox="0 0 20 20"><path d="M13.5 4.5l2 2L7 15l-2.5.5L5 13l8.5-8.5z"/></svg>',
@@ -1153,8 +1324,9 @@
     notifiedIds = new Set(kept.concat(allowedIds));
     saveNotifiedIds();
     if(fresh.length){
-      if(alarmSettings.sound) playAlarmSound();
-      if(alarmSettings.notify) notifyNewMailFor(messages, fresh, fresh.length);
+      const quiet = ttPcQuiet() && ttPc.mail;   // 새 메일 푸시는 폰에서 메일을 연결한 사람에게만 간다   // 「폰만」 — 소리·OS 알림만 건너뛴다(알린 것으로 기록·동기화·배지는 그대로)
+      if(alarmSettings.sound && !quiet) playAlarmSound();
+      if(alarmSettings.notify && !quiet) notifyNewMailFor(messages, fresh, fresh.length);
       // 새 업무 메일 = 시트에도 뭔가 바뀌었을 가능성이 크다 — 10분 주기를 기다리지 않고 한 번 받는다
       if(typeof doSync === "function" && !isEditingNow()) doSync({ silent:true });
     }
@@ -2222,6 +2394,7 @@
     renderWorkHours();
     syncSegments();
     renderGmailConn();
+    renderTtPc();
     syncMailSliders();
     renderAutostart();
     renderLinkProfile();
@@ -2302,7 +2475,9 @@
     { key:"soon",   id:"color-soon",   label:"여유 있음", def:"#04C766" },
   ];
   let statusColors = {};
-  try { statusColors = JSON.parse(localStorage.getItem("statusColors") || "{}"); } catch(e){ statusColors = {}; }
+  // 상태색은 폰 연동으로 서버에서도 온다 — #색상값 모양만 받는다(화면의 style 에 들어가는 값)
+  function cleanColors(o){ const out = {}; if(o && typeof o === "object") Object.keys(o).forEach(k => { if(typeof o[k] === "string" && /^#[0-9a-f]{3,8}$/i.test(o[k])) out[k] = o[k]; }); return out; }
+  try { statusColors = cleanColors(JSON.parse(localStorage.getItem("statusColors") || "{}")); } catch(e){ statusColors = {}; }
   function effStatusColor(key){ const d = STATUS_DEFS.find(s=>s.key===key); return (statusColors[key] || (d && d.def) || "#888"); }
   // ⚠ --st-*-ink 를 같이 꽂지 않으면, 사용자가 커스텀 색을 고른 순간 좌측 바(--st-*)만 바뀌고
   //   카운트다운 숫자·상단 통계 숫자(--st-*-ink)는 기본 보정색(#D91F1F 등)으로 남아 둘이 어긋난다.
@@ -2438,9 +2613,9 @@
         `<span class="swatch${c.toLowerCase()===eff?' on':''}" style="background:${c}" title="${c}" onclick="setStatusColor('${s.key}','${c}')"></span>`
       ).join("");
       row.innerHTML =
-        `<span class="color-name"><span class="cdot" style="background:${eff}"></span>${s.label}</span>` +
+        `<span class="color-name"><span class="cdot" style="background:${esc(eff)}"></span>${s.label}</span>` +
         `<div class="swatches">${sw}</div>` +
-        `<button type="button" class="color-pick" style="background:${eff}" title="직접 선택" onclick="openColorPicker(event,'${s.key}')"></button>`;
+        `<button type="button" class="color-pick" style="background:${esc(eff)}" title="직접 선택" onclick="openColorPicker(event,'${s.key}')"></button>`;
     });
   }
 
@@ -2699,6 +2874,7 @@
     else if (seg.id === "seg-default-alarm") draftAlarm.defaultAlarm = val;
     else if (seg.id === "seg-mail-open") onMailOpenMode(val);
     else if (seg.id === "seg-mail-sort") setMailSort(val);
+    else if (seg.id === "seg-ttpc-device") localStorage.setItem("ttDevice", val);   // 바꾸는 즉시 적용(폰과 같은 값: both/pc/phone)
   });
 
   // 커스텀 음원 파일 선택 (제한: 5MB, 10초, 오디오 형식)
@@ -3077,6 +3253,7 @@
     try { playPreview(alarmSettings.soundType === "custom" ? "custom" : (alarmSettings.soundType || "ding"), alarmSettings.volume); } catch(e){}
   }
   function fireAlarm(t, offset){
+    if(ttPcQuiet()) return;   // 「폰만」 — 알림은 폰으로 간다(울린 것으로 치는 기록은 checkAlarms 가 그대로 남긴다)
     const when = offset >= 60 ? (offset/60) + "시간 전" : (offset > 0 ? offset + "분 전" : "지금");
     const body = `${t.title} · 마감 ${when}`;
     if(alarmSettings.notify && window.timerAPI.notify) window.timerAPI.notify("작업 마감 알림", body);
@@ -3596,6 +3773,7 @@
     applyAutostart();   // 저장된 자동 실행 설정을 OS에 재등록
     applyAutostartMin(); // 자동 실행 시 최소화 시작 설정을 main에 반영
     applyLinkProfile(); // 저장된 링크 열기 프로필을 메인에 반영
+    ttPcStart();        // 폰 연동 — 연결돼 있으면 서버 값을 받는다
   }
   applyStatusColors(); // 저장된 상태 색상 적용 (앱/브라우저 공통)
   initColorPicker();   // 커스텀 컬러 피커 드래그/입력 핸들러 연결
@@ -3637,10 +3815,12 @@
       doSync({ silent: true });                                        // 진행 중이면 내부 가드가 무시
     });
     setInterval(() => {
+      ttPcPull();                 // 폰 연동 받기 — 편집 중이면 안에서 미룬다
       if (!getMyName()) return;
       if (isEditingNow()) return; // 편집 중 → 이번 주기 건너뜀
       doSync({ silent: true });
     }, 10 * 60 * 1000);
+    window.addEventListener("focus", () => { ttPcPull(); });   // 창에 돌아올 때마다 — 낡은 표로 폰의 변경을 덮지 않게
   }
 
   // 마우스 클릭으로 생기는 포커스 링 제거 (키보드 탭 포커스는 유지)
