@@ -102,7 +102,8 @@ module.exports = function registerUser(app, deps, ctx) {
   const key = crypto.createHash('sha256').update(Buffer.isBuffer(deps.secret) ? deps.secret : String(deps.secret || '')).update('tt-gmail').digest();
   const seal = obj => { const iv = crypto.randomBytes(12), c = crypto.createCipheriv('aes-256-gcm', key, iv); const ct = Buffer.concat([c.update(JSON.stringify(obj)), c.final()]); return Buffer.concat([iv, c.getAuthTag(), ct]).toString('base64'); };
   const open = s => { try { const b = Buffer.from(s, 'base64'), d = crypto.createDecipheriv('aes-256-gcm', key, b.subarray(0, 12)); d.setAuthTag(b.subarray(12, 28)); return JSON.parse(Buffer.concat([d.update(b.subarray(28)), d.final()]).toString()); } catch (e) { if (!open.warned) { open.warned = true; console.error('[tt] 메일 토큰을 풀지 못했어요 — secret(SHARE_SECRET)이 바뀌었으면 전원이 메일을 다시 연결해야 합니다'); } return null; } };
-  const client = () => { const c = deps.loadJson(F('tt-gmail-client.json')); return c.clientId && c.clientSecret ? c : null; };
+  // 구글 콘솔의 「JSON 다운로드」 파일({web:{client_id,client_secret}})을 이름만 바꿔 그대로 넣어도 된다(비밀 값을 손으로 옮겨 적지 않게).
+  const client = () => { const f = deps.loadJson(F('tt-gmail-client.json')), w = f.web || {}, c = { clientId: f.clientId || w.client_id, clientSecret: f.clientSecret || w.client_secret }; return c.clientId && c.clientSecret ? c : null; };
   const tokOf = email => gmailDb[email] ? open(gmailDb[email]) : null;
   const putTok = (email, t) => { if (t) gmailDb[email] = seal(t); else delete gmailDb[email]; deps.writeJson(F('tt-gmail.json'), gmailDb); };
   // 구글 쪽 권한도 거둔다(서버 사본만 지우면 토큰은 구글에 살아 있다). 실패해도 서버 사본은 지운다.

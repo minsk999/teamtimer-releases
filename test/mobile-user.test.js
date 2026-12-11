@@ -329,6 +329,10 @@ const connect = async (t, email) => {
       ok("다시 연결: 옛 토큰을 폐기하지 않는다(새 토큰까지 죽는다)", t3.google.filter(g => /^token=/.test(g)).length === n3);
       await t3.hit("POST /api/tt/push/subscribe", me, { sub: phone().sub }); ROSTER[me].left = true; await t3.tick(); await t3.tick(); await new Promise(r => setTimeout(r, 20)); ROSTER[me].left = false;
       ok("퇴사 처리된 사람: 토큰을 지우고 폐기한다", !(t3.F("tt-gmail.json") || "").includes(me) && t3.google.filter(g => /^token=/.test(g)).length === n3 + 1, t3.F("tt-gmail.json")); }
+    { const t4 = mk({ mails: [] });
+      t4.files[require("path").join("D", "tt-gmail-client.json")] = JSON.stringify({ web: { client_id: "CID", client_secret: "CS", redirect_uris: [] } });
+      r = await t4.hit("GET /api/tt/gmail/status", me);
+      ok("구글 콘솔에서 받은 JSON 그대로도 클라이언트로 읽는다", r.body.noSecrets === false, r.body); }
     ok("구독: 문자열이 아닌 주소 거절", !push.validSub({ endpoint: [ps.sub.endpoint], keys: ps.sub.keys }));
   }
   console.log(fail ? "\n실패 " + fail + "건" : "\n전부 통과");
