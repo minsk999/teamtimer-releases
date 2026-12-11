@@ -77,6 +77,18 @@
     if (t === "알람") f.insertAdjacentHTML("beforebegin", PUSH_HTML);
   });
   hide(($("msl-count") || {}).parentNode);   // 불러올 메일 수 — 폰은 서버가 100개로 고정
+  // 「메일을 누르면」 — 폰에서는 둘 다 열기를 뺀다(창 두 개가 잇달아 뜨면 하나는 묻힌다). 「둘 다」로 저장돼 있었으면 요청글로.
+  var both = document.querySelector('#seg-mail-open [data-val="both"]');
+  if (both) { hide(both); var d = both.parentNode.parentNode.querySelector(".setting-desc"); if (d) d.textContent = "메일 카드를 누를 때 Gmail 앱 또는 메일에 담긴 인트라넷 요청글을 열어요."; }
+  try { if (mailSettings.openMode === "both") onMailOpenMode("intranet"); } catch (e) {}
+  // Gmail 은 웹 대신 앱으로 — 아이폰 Gmail 앱은 「그 메일」을 바로 여는 주소가 없어 앱만 연다. 앱이 없으면(1.5초 뒤에도 이 화면이면) 웹으로.
+  var openExt = window.timerAPI.openExternal;
+  window.timerAPI.openExternal = function (u) {
+    if (!/^https:\/\/mail\.google\.com\//.test(u) || !/iPhone|iPad|iPod/.test(navigator.userAgent)) return openExt(u);
+    location.href = "googlegmail://";
+    setTimeout(function () { if (document.visibilityState === "visible") openExt(u); }, 1500);
+    return Promise.resolve({ ok: true });
+  };
   if (!window.__TT.mail) { var gb = $("gmail-conn-btn"); if (gb) { gb.disabled = true; gb.textContent = "준비 중"; } }
 
   // ── 설정: 폰 알림 ── 바꾸는 즉시 적용(권한 창이 떠야 해서 [저장]을 기다리지 않는다)
