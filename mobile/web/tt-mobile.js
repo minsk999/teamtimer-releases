@@ -64,6 +64,8 @@
     + '<div class="opt-row" role="button" tabindex="0" onclick="ttPushToggle()"><div class="opt-text"><span class="opt-title">이 폰에서 알림 받기</span><span class="opt-desc" id="m-push-note"></span></div><div class="mh-toggle" id="m-push-toggle"><div class="mh-switch"></div></div></div>'
     + '<button class="m-test" id="m-push-test" onclick="ttPushTest()" hidden>테스트 알림 보내기</button>'
     + '<p class="setting-desc" style="margin-top:14px;">알림 받을 기기</p><div class="seg" id="seg-tt-device"><button class="seg-btn" data-val="both">PC와 폰 둘 다</button><button class="seg-btn" data-val="pc">PC만</button><button class="seg-btn" data-val="phone">폰만</button></div>'
+    + '<p class="setting-desc" style="margin-top:14px;">메일 알림을 누르면</p><div class="seg" id="seg-tt-pushopen"><button class="seg-btn" data-val="mail">그 메일 바로 열기</button><button class="seg-btn" data-val="app">작업 타이머 열기</button></div>'
+    + '<p class="m-note">「그 메일 바로 열기」는 아래 「메일을 누르면」 설정대로 Gmail 앱이나 요청글을 열어요. 이 폰에만 적용돼요.</p>'
     + '<p class="m-note">PC 앱 설정의 「폰 연동」에서 연결하면 PC 에서 건 알람도 폰으로 오고, 「폰만」일 때 PC 알림이 꺼져요(PC 앱 1.0.49부터). 연결하지 않은 PC 는 이 설정과 상관없이 알림이 와요.</p>'
     + '<p class="m-note" id="m-pc-keys" hidden>연결된 PC <b id="m-pc-n"></b>대 · <a href="#" onclick="ttPcClear();return false">전부 끊기</a></p></div><div class="settings-divider"></div>';
   var fields = [].slice.call(document.querySelectorAll("#modal-settings .modal-body > .field"));
@@ -97,7 +99,8 @@
   var paint = function () { if (!sw) return; P.isOn().then(function (on) {
     sw.classList.toggle("on", on); $("m-push-test").hidden = !on;
     note.textContent = on ? "화면을 닫아 두어도 마감 알람과 새 메일 알림이 와요." : P.needsInstall() ? "아이폰은 공유 버튼 → 「홈 화면에 추가」로 만든 아이콘에서 열어야 알림을 켤 수 있어요." : !P.supported() ? "이 브라우저는 알림을 받을 수 없어요." : "켜면 화면을 닫아 두어도 알림이 와요.";
-    var d = localStorage.getItem("ttDevice") || "both";
+    var d = localStorage.getItem("ttDevice") || "both", po = localStorage.getItem("ttPushOpen") === "app" ? "app" : "mail";
+    [].forEach.call(document.querySelectorAll("#seg-tt-pushopen .seg-btn"), function (b) { b.classList.toggle("on", b.dataset.val === po); });
     [].forEach.call(document.querySelectorAll("#seg-tt-device .seg-btn"), function (b) { b.classList.toggle("on", b.dataset.val === d); });
   }); };
   window.ttPushToggle = function () { P.isOn().then(function (on) { return on ? P.disable() : P.enable(); }).then(function (r) { if (r && r.ok === false) toast(r.error, "err"); paint(); }); };
@@ -108,11 +111,12 @@
   pcShow();
   window.ttPushTest = function () { P.test().then(function (r) { toast(r.ok ? "테스트 알림을 보냈어요" : r.error || "보내지 못했어요", r.ok ? undefined : "err"); }); };
   var seg = $("seg-tt-device"); if (seg) seg.addEventListener("click", function (e) { var b = e.target.closest(".seg-btn"); if (b) { localStorage.setItem("ttDevice", b.dataset.val); paint(); } });
+  var seg2 = $("seg-tt-pushopen"); if (seg2) seg2.addEventListener("click", function (e) { var b = e.target.closest(".seg-btn"); if (b) { localStorage.setItem("ttPushOpen", b.dataset.val); paint(); } });   // 이 폰만의 설정(서버로 올리지 않는다)
   var os = window.openSettings; window.openSettings = function () { os.apply(this, arguments); paint(); };
 
   // ── 메일 연결을 마치고 돌아왔을 때 · 알림을 눌러 들어왔을 때 ──
   // 메일 알림을 눌러 들어오면 메일 화면을 열고, 그 메일을 「메일을 누르면」 설정대로 바로 연다(카드를 누른 것과 같은 동작)
-  var fromPush = function (id) { if (!mailMode) openMail(); if (/^[0-9a-f]{6,32}$/.test(id || "")) openMailItem(id); };
+  var fromPush = function (id) { if (!mailMode) openMail(); if (localStorage.getItem("ttPushOpen") !== "app" && /^[0-9a-f]{6,32}$/.test(id || "")) openMailItem(id); };
   var q = /[?&]mail=([a-z-]+)/.exec(location.search), qid = (/[?&]id=([0-9a-f]+)/.exec(location.search) || [])[1];
   if (q) {
     history.replaceState(null, "", location.pathname);
