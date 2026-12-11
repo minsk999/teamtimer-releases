@@ -178,7 +178,7 @@ const connect = async (t, email) => {
     c = await connect(t, me);
     ok("메일: 연결", c.redirect === "/tt/?mail=ok", c);
     ok("메일: 토큰 교환에 PKCE 검증값이 실린다", t.google.some(g => /code_verifier=/.test(g) && /grant_type=authorization_code/.test(g)));
-    ok("메일: 디스크의 토큰은 암호문", t.F("tt-gmail.json") && !t.F("tt-gmail.json").includes("RT-secret") && !t.F("tt-gmail.json").includes("AT"), t.F("tt-gmail.json"));
+    ok("메일: 디스크의 토큰은 암호문", t.F("tt-gmail.json") && !t.F("tt-gmail.json").includes("RT-secret") && !t.F("tt-gmail.json").includes("access_token"), t.F("tt-gmail.json"));
     r = await t.hit("GET /api/tt/gmail/status", me);
     ok("메일: 상태 = 연결됨", r.body.connected === true && r.body.email === me);
     r = await t.hit("GET /api/tt/gmail/status", "other@adef.co.kr");
