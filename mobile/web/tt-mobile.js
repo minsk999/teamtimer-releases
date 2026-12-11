@@ -20,12 +20,12 @@
   var amn = window.applyMemberNames; window.applyMemberNames = function (n) { amn(n); chips(); };   // 명단은 목록을 그린 뒤에 도착한다
   chips();
 
-  // ── 좌우로 밀어 보드 넘기기 ──
-  var sx = 0, sy = 0;
-  list.addEventListener("touchstart", function (e) { sx = e.touches[0].clientX; sy = e.touches[0].clientY; }, { passive: true });
-  list.addEventListener("touchend", function (e) {
+  // ── 좌우로 밀어 타이머 ↔ 메일 ── 화면이 둘뿐이라 어느 쪽으로 밀어도 다음 화면이다(같은 방향으로 계속 밀면 계속 돈다). 팀원 보드는 칩으로 넘긴다.
+  var sx = 0, sy = 0, sok = false, vp = document.querySelector(".pane-viewport");
+  vp.addEventListener("touchstart", function (e) { sx = e.touches[0].clientX; sy = e.touches[0].clientY; sok = !e.target.closest(".m-members"); }, { passive: true });   // 칩 줄은 제 가로 스크롤
+  vp.addEventListener("touchend", function (e) {
     var dx = e.changedTouches[0].clientX - sx, dy = e.changedTouches[0].clientY - sy;
-    if (Math.abs(dx) > 70 && Math.abs(dy) < 40) { var ns = order(), i = Math.max(0, ns.indexOf(viewName || getMyName())); gotoView(ns[(i + (dx < 0 ? 1 : -1) + ns.length) % ns.length]); chips(); }   // 칩 줄과 같은 순서로
+    if (sok && Math.abs(dx) > 70 && Math.abs(dy) < 40) openMail();   // openMail 은 메일 화면에서 부르면 타이머로 돌아간다
   }, { passive: true });
 
   // ── 카드 「⋯」 메뉴 ── 편집 버튼 자리를 가로채 아래 시트를 띄운다. 항목은 PC 의 같은 함수를 부른다.
@@ -76,7 +76,7 @@
       hide(f.querySelector(".name-select")); hide(f.querySelector(".setting-desc"));
       f.insertAdjacentHTML("beforeend", '<div class="m-acct">' + esc(window.__TT.name) + "<small>" + esc(window.__TT.email) + "</small></div>");
     }
-    if (t.indexOf("일반") === 0) { hide(f); if (f.previousElementSibling && f.previousElementSibling.classList.contains("settings-divider")) hide(f.previousElementSibling); }
+    if (t.indexOf("일반") === 0) { hide(f.querySelector(".setting-desc")); [].forEach.call(f.querySelectorAll(".opt-row"), function (r) { if (r.id !== "mgmt-open-row") hide(r); }); }   // 폰에 뜻이 있는 건 「관리 항목 펼쳐 두기」뿐
     if (t === "알람") f.insertAdjacentHTML("beforebegin", PUSH_HTML);
   });
   hide(($("msl-count") || {}).parentNode);   // 불러올 메일 수 — 폰은 서버가 100개로 고정
