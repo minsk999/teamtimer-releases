@@ -50,10 +50,13 @@ module.exports = function registerUser(app, deps, ctx) {
   const F = n => path.join(deps.dataDir, n);
   const fetchX = deps.fetch || fetch, now = deps.now || Date.now;
   const state = deps.loadJson(F('tt-state.json')), pushDb = deps.loadJson(F('tt-push.json')), gmailDb = deps.loadJson(F('tt-gmail.json'));
-  if (!pushDb.vapid) { pushDb.vapid = push.newVapid(); pushDb.subs = {}; deps.writeJson(F('tt-push.json'), pushDb); }
+  // 새 키를 못 남겼으면(파일을 못 읽어 봉인됨 · 디스크 풀) 폰에 주지 않는다 — 임시 키를 받은 폰은 멀쩡한 구독을 풀어 버린다
+  let pushOff = false;
+  if (!pushDb.vapid) { pushDb.vapid = push.newVapid(); pushDb.subs = {}; pushOff = deps.writeJson(F('tt-push.json'), pushDb) === false; }
   pushDb.subs = pushDb.subs || {};
   const saveState = () => deps.writeJson(F('tt-state.json'), state), savePush = () => deps.writeJson(F('tt-push.json'), pushDb);
   const U = email => state[email] || (state[email] = { keys: {}, fired: {} });
+  const NOSAVE = { ok: false, error: '서버에 저장하지 못했어요' };   // writeJson 이 false = 디스크에 안 남음(refused 가 없어 폰이 나중에 다시 보낸다)
   const noStore = res => res.set('Cache-Control', 'no-store');
   const post = (route, h) => app.post(route, safe(async (req, res) => {
     const me = who(req, res); if (!me) return;
@@ -67,8 +70,8 @@ module.exports = function registerUser(app, deps, ctx) {
   get('/api/tt/state', me => ({ ok: true, state: U(me.email).keys }));
   const setKey = (email, b) => {   // 폰(/api/tt/state)과 PC 앱(/vendor/tt-pc.json)이 같은 검사를 쓴다
     if (!KEYS.includes(b.key) || typeof b.value !== 'string' || b.value.length > MAX_VALUE) return { ok: false, refused: true, error: '저장할 수 없는 값' };
-    U(email).keys[b.key] = b.value; saveState();
-    return { ok: true };
+    U(email).keys[b.key] = b.value;
+    return saveState() === false ? NOSAVE : { ok: true };
   };
   post('/api/tt/state', (me, b) => setKey(me.email, b));
 
@@ -92,11 +95,11 @@ module.exports = function registerUser(app, deps, ctx) {
     for (const e of Object.keys(pushDb.subs)) pushDb.subs[e] = pushDb.subs[e].filter(x => x.endpoint !== s.endpoint);   // 같은 폰을 다른 계정으로 쓰면 앞 사람 알림이 그 폰으로 가지 않게
     const list = subsOf(me.email);
     list.push({ endpoint: s.endpoint, keys: { p256dh: s.keys.p256dh, auth: s.keys.auth }, at: old ? old.at : now() });
-    pushDb.subs[me.email] = list.slice(-5); savePush();   // 한 사람 5대까지(오래된 것부터 밀려난다)
-    if (!had) await baseline(me.email);   // 알림을 처음 켬 — 쌓여 있던 메일은 알리지 않고 기준으로만(구독을 다 적은 뒤에 기다린다)
-    return { ok: true };
+    pushDb.subs[me.email] = list.slice(-5); const saved = savePush();   // 한 사람 5대까지(오래된 것부터 밀려난다)
+    if (!had && saved !== false) await baseline(me.email);   // 알림을 처음 켬 — 쌓여 있던 메일은 알리지 않고 기준으로만(구독을 다 적은 뒤에 기다린다)
+    return saved === false && !old ? NOSAVE : { ok: true };   // 이미 있던 구독이면 파일에 남아 있다 — 실패라고 하면 폰이 구독을 푼다
   });
-  post('/api/tt/push/unsubscribe', (me, b) => { pushDb.subs[me.email] = subsOf(me.email).filter(x => x.endpoint !== b.endpoint); savePush(); return { ok: true }; });
+  post('/api/tt/push/unsubscribe', (me, b) => { pushDb.subs[me.email] = subsOf(me.email).filter(x => x.endpoint !== b.endpoint); return savePush() === false ? NOSAVE : { ok: true }; });
   post('/api/tt/push/test', async me => { const n = await pushTo(me.email, { title: '작업 타이머', body: '이 폰으로 알림이 와요', tag: 'tt-test' }); return { ok: n > 0, sent: n, error: n ? undefined : '보낼 기기가 없거나 전송에 실패했어요' }; });
 
   // ── PC 앱 연결(기기 열쇠) ── PC 앱에는 로그인 프록시 쿠키가 없다. 로그인된 브라우저가 한 번짜리 code 를 PC 의 127.0.0.1 로 넘기고, PC 앱이 그것을 열쇠로 바꾼다(PKCE).
@@ -127,7 +130,7 @@ module.exports = function registerUser(app, deps, ctx) {
       if (!c || now() - c.at > CODE_TTL || typeof b.verifier !== 'string' || !eq(sha(b.verifier, 'base64url'), c.challenge)) return no();
       const w = active(c.email); if (!w) return no();
       const k = crypto.randomBytes(32).toString('base64url'), u = U(c.email);
-      u.pcKeys = (u.pcKeys || []).concat({ h: sha(k, 'hex'), at: now() }).slice(-5); saveState();   // 한 사람 5대까지(오래된 것부터 밀려난다)
+      const had = u.pcKeys; u.pcKeys = (had || []).concat({ h: sha(k, 'hex'), at: now() }).slice(-5); if (saveState() === false) { u.pcKeys = had; return no(); }   // 한 사람 5대까지(오래된 것부터 밀려난다)
       return noStore(res).json({ ok: true, key: k, email: c.email, name: ctx.hangul(w.name) });
     }
     const k = req.headers['x-tt-key'], h = typeof k === 'string' && k ? sha(k, 'hex') : '';   // 열쇠는 머리글로만(주소·본문은 로그에 남는다)
@@ -138,12 +141,12 @@ module.exports = function registerUser(app, deps, ctx) {
     if (!w || w.left) return no();
     if (b.op === 'get') return noStore(res).json({ ok: true, keys: u.keys, name: ctx.hangul(w.name), email, push: subsOf(email).length, mail: !!tokOf(email) });   // push·mail = 폰으로 실제 알림이 가는가(PC 가 「폰만」일 때 조용해도 되는지)
     if (b.op === 'set') return noStore(res).json(setKey(email, { key: b.key, value: b.value }));
-    if (b.op === 'unlink') { u.pcKeys = u.pcKeys.filter(x => !eq(x.h, h)); saveState(); return noStore(res).json({ ok: true }); }
+    if (b.op === 'unlink') { const had = u.pcKeys; u.pcKeys = had.filter(x => !eq(x.h, h)); if (saveState() === false) { u.pcKeys = had; return noStore(res).json(NOSAVE); } return noStore(res).json({ ok: true }); }
     no();
   }));
   // 폰 쪽 관리 — 연결된 PC 수 보기 · 전부 끊기. 메일 연결 끊기(gmail/logout)와는 별개라 거기서는 PC 열쇠를 건드리지 않는다.
   get('/api/tt/pc-keys', me => ({ ok: true, count: (U(me.email).pcKeys || []).length }));
-  post('/api/tt/pc-keys', (me, b) => { if (b.op !== 'clear') return { ok: false, error: '허용되지 않은 요청' }; delete U(me.email).pcKeys; saveState(); return { ok: true }; });
+  post('/api/tt/pc-keys', (me, b) => { if (b.op !== 'clear') return { ok: false, error: '허용되지 않은 요청' }; const u = U(me.email), had = u.pcKeys; delete u.pcKeys; if (saveState() === false) { u.pcKeys = had; return NOSAVE; } return { ok: true }; });
 
   // ── 메일(구글) ──
   const key =crypto.createHash('sha256').update(Buffer.isBuffer(deps.secret) ? deps.secret : String(deps.secret || '')).update('tt-gmail').digest();
@@ -152,11 +155,11 @@ module.exports = function registerUser(app, deps, ctx) {
   // 구글 콘솔의 「JSON 다운로드」 파일({web:{client_id,client_secret}})을 이름만 바꿔 그대로 넣어도 된다(비밀 값을 손으로 옮겨 적지 않게).
   const client = () => { const f = deps.loadJson(F('tt-gmail-client.json')), w = f.web || {}, c = { clientId: f.clientId || w.client_id, clientSecret: f.clientSecret || w.client_secret }; return c.clientId && c.clientSecret ? c : null; };
   const tokOf = email => gmailDb[email] ? open(gmailDb[email]) : null;
-  const putTok = (email, t) => { if (t) gmailDb[email] = seal(t); else delete gmailDb[email]; deps.writeJson(F('tt-gmail.json'), gmailDb); };
+  const putTok = (email, t) => { if (t) gmailDb[email] = seal(t); else delete gmailDb[email]; return deps.writeJson(F('tt-gmail.json'), gmailDb); };
   // 구글 쪽 권한도 거둔다(서버 사본만 지우면 토큰은 구글에 살아 있다). 실패해도 서버 사본은 지운다.
   //   ★다시 연결할 때 옛 토큰에는 부르지 않는다 — 구글은 토큰 하나를 폐기하면 그 사람·그 클라이언트의 권한을 통째로 거둬, 방금 받은 새 토큰까지 죽는다.
   const revoke = rt => { if (rt) Promise.resolve().then(() => fetchX('https://oauth2.googleapis.com/revoke', { method: 'POST', signal: AbortSignal.timeout(15000), headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'token=' + encodeURIComponent(rt) })).catch(e => console.error('[tt] 토큰 폐기 실패', e.message)); };
-  const drop = email => { const t = tokOf(email); putTok(email, null); listCache.delete(email); revoke(t && t.refresh_token); };
+  const drop = email => { const t = tokOf(email), saved = putTok(email, null); listCache.delete(email); revoke(t && t.refresh_token); return saved; };
   const redirectUri = origin + '/api/tt/gmail/callback';
   async function tokenCall(params) {
     const c = client(); if (!c) throw new Error('no-secrets');
@@ -242,7 +245,8 @@ module.exports = function registerUser(app, deps, ctx) {
       if (!pr.ok) throw new Error('profile ' + pr.status);
       const prof = await pr.json();
       if (String(prof.emailAddress).toLowerCase() !== me.email.toLowerCase()) { revoke(d.refresh_token); return noStore(res).redirect('/tt/?mail=other'); }
-      putTok(me.email, { refresh_token: d.refresh_token, access_token: d.access_token, expiry_date: now() + (d.expires_in || 3600) * 1000 - 60000, email: me.email });
+      const had = gmailDb[me.email], saved = putTok(me.email, { refresh_token: d.refresh_token, access_token: d.access_token, expiry_date: now() + (d.expires_in || 3600) * 1000 - 60000, email: me.email });
+      if (saved === false) { if (had) gmailDb[me.email] = had; else delete gmailDb[me.email]; throw new Error('저장 실패'); }   // 폐기(revoke)는 하지 않는다 — 구글이 파일에 남은 옛 연결까지 거둔다
       listCache.delete(me.email);
       await baseline(me.email);   // 처음 연결 — 지금 쌓여 있는 안읽음은 알리지 않고 기준으로만 삼는다
       noStore(res).redirect('/tt/?mail=ok');
@@ -261,7 +265,7 @@ module.exports = function registerUser(app, deps, ctx) {
   });
   act('/api/tt/gmail/read', '/modify', { removeLabelIds: ['UNREAD'] });
   act('/api/tt/gmail/trash', '/trash');
-  post('/api/tt/gmail/logout', me => { drop(me.email); return { ok: true }; });
+  post('/api/tt/gmail/logout', me => drop(me.email) === false ? NOSAVE : { ok: true });
 
   // 「지금 쌓여 있는 안읽음」을 그 자리에서 기준으로 적는다 — 다음 점검(최대 2분)까지 미루면 그 사이에 온 새 메일이 기준에 섞여 알림 없이 넘어간다(실제 제보: 연결 57초 뒤에 온 메일).
   async function baseline(email) {
@@ -340,5 +344,5 @@ module.exports = function registerUser(app, deps, ctx) {
   if (deps.tickMs !== 0) { setInterval(tick, deps.tickMs || 60000).unref(); setInterval(mailTick, 5000).unref(); }   // 메일은 5초마다 깨어 각자 주기가 된 사람만 본다
 
   // boot.js 에 실어 보낼 것 — 저장된 값과 푸시 공개 키
-  return { tick, bootOf: email => ({ state: U(email).keys, vapid: push.vapidPublic(pushDb.vapid), mail: !!client() }) };
+  return { tick, bootOf: email => ({ state: U(email).keys, vapid: pushOff ? '' : push.vapidPublic(pushDb.vapid), mail: !!client() }) };
 };
