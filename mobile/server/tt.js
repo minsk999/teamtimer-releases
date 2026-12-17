@@ -83,7 +83,8 @@ function register(app, deps) {
     const w = deps.workerOfEmail(email), name = w && !w.left ? hangul(w.name) : '';
     const tt = name ? Object.assign({ name, email, v: deps.version || '' }, user ? user.bootOf(email) : {}) : { deny: true, email: email || '' };
     noStore(res).type('application/javascript').send('window.__TT=' + JSON.stringify(tt).replace(/</g, '\\u003c').replace(/\u2028|\u2029/g, '') + ';'
-      + (name ? 'try{localStorage.setItem("myName",window.__TT.name)}catch(e){}' : ''));
+      + (name ? 'try{localStorage.setItem("myName",window.__TT.name)}catch(e){}' : '')
+      + (tt.unread ? 'try{window.__TT.state=Object.assign({},localStorage)}catch(e){}' : ''));
   });
 
   app.get('/api/tt/read', safe(async (req, res) => { if (who(req, res)) noStore(res).json(await readAll()); }));

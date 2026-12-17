@@ -50,6 +50,8 @@ module.exports = function registerUser(app, deps, ctx) {
   const F = n => path.join(deps.dataDir, n);
   const fetchX = deps.fetch || fetch, now = deps.now || Date.now;
   const state = deps.loadJson(F('tt-state.json')), pushDb = deps.loadJson(F('tt-push.json')), gmailDb = deps.loadJson(F('tt-gmail.json'));
+  // 못 읽은 동안 「빈 상태」로 답하면 폰이 옛 값을 올릴 것으로 표시했다가 복구 뒤 PC 최신값을 덮고, PC 앱은 연결을 푼다
+  const stateOff = !!deps.unread && deps.unread(F('tt-state.json'));
   // 새 키를 못 남겼으면(파일을 못 읽어 봉인됨 · 디스크 풀) 폰에 주지 않는다 — 임시 키를 받은 폰은 멀쩡한 구독을 풀어 버린다
   let pushOff = false;
   if (!pushDb.vapid) { pushDb.vapid = push.newVapid(); pushDb.subs = {}; pushOff = deps.writeJson(F('tt-push.json'), pushDb) === false; }
@@ -67,7 +69,7 @@ module.exports = function registerUser(app, deps, ctx) {
   const get = (route, h) => app.get(route, safe(async (req, res) => { const me = who(req, res); if (me) noStore(res).json(await h(me, req)); }));
 
   // ── 저장 ──
-  get('/api/tt/state', me => ({ ok: true, state: U(me.email).keys }));
+  get('/api/tt/state', me => stateOff ? { ok: false, error: '저장된 값을 읽지 못했어요' } : { ok: true, state: U(me.email).keys });
   const setKey = (email, b) => {   // 폰(/api/tt/state)과 PC 앱(/vendor/tt-pc.json)이 같은 검사를 쓴다
     if (!KEYS.includes(b.key) || typeof b.value !== 'string' || b.value.length > MAX_VALUE) return { ok: false, refused: true, error: '저장할 수 없는 값' };
     U(email).keys[b.key] = b.value;
@@ -91,11 +93,12 @@ module.exports = function registerUser(app, deps, ctx) {
   post('/api/tt/push/subscribe', async (me, b) => {
     const s = b.sub;
     if (!s || !push.validSub(s)) return { ok: false, error: '구독 정보 오류' };
-    const had = subsOf(me.email).length, old = subsOf(me.email).find(x => x.endpoint === s.endpoint);   // 화면을 열 때마다 같은 구독이 다시 올라온다
+    const before = { ...pushDb.subs }, had = subsOf(me.email).length, old = subsOf(me.email).find(x => x.endpoint === s.endpoint);   // 화면을 열 때마다 같은 구독이 다시 올라온다
     for (const e of Object.keys(pushDb.subs)) pushDb.subs[e] = pushDb.subs[e].filter(x => x.endpoint !== s.endpoint);   // 같은 폰을 다른 계정으로 쓰면 앞 사람 알림이 그 폰으로 가지 않게
     const list = subsOf(me.email);
     list.push({ endpoint: s.endpoint, keys: { p256dh: s.keys.p256dh, auth: s.keys.auth }, at: old ? old.at : now() });
     pushDb.subs[me.email] = list.slice(-5); const saved = savePush();   // 한 사람 5대까지(오래된 것부터 밀려난다)
+    if (saved === false && !old) pushDb.subs = before;
     if (!had && saved !== false) await baseline(me.email);   // 알림을 처음 켬 — 쌓여 있던 메일은 알리지 않고 기준으로만(구독을 다 적은 뒤에 기다린다)
     return saved === false && !old ? NOSAVE : { ok: true };   // 이미 있던 구독이면 파일에 남아 있다 — 실패라고 하면 폰이 구독을 푼다
   });
@@ -124,6 +127,7 @@ module.exports = function registerUser(app, deps, ctx) {
   app.post('/vendor/tt-pc.json', safe(async (req, res) => {
     const no = () => noStore(res).status(404).json({ ok: false });   // 왜 안 되는지는 알려 주지 않는다
     if (!/^application\/json/i.test(req.headers['content-type'] || '')) return no();
+    if (stateOff) return noStore(res).status(503).json({ ok: false });
     const b = req.body && typeof req.body === 'object' ? req.body : {};
     if (b.op === 'claim') {
       const c = typeof b.code === 'string' ? codes.get(b.code) : null; if (c) codes.delete(b.code);   // 맞든 틀리든 한 번 쓰면 끝
@@ -344,5 +348,5 @@ module.exports = function registerUser(app, deps, ctx) {
   if (deps.tickMs !== 0) { setInterval(tick, deps.tickMs || 60000).unref(); setInterval(mailTick, 5000).unref(); }   // 메일은 5초마다 깨어 각자 주기가 된 사람만 본다
 
   // boot.js 에 실어 보낼 것 — 저장된 값과 푸시 공개 키
-  return { tick, bootOf: email => ({ state: U(email).keys, vapid: pushOff ? '' : push.vapidPublic(pushDb.vapid), mail: !!client() }) };
+  return { tick, bootOf: email => ({ state: U(email).keys, unread: stateOff || undefined, vapid: pushOff ? '' : push.vapidPublic(pushDb.vapid), mail: !!client() }) };
 };
