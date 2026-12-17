@@ -50,7 +50,7 @@ function mk(opt) {
   };
   const app = { get: (p, h) => { routes["GET " + p] = h; }, post: (p, h) => { routes["POST " + p] = h; } };
   const api = register(app, { gas: async (m, p) => m === "GET" && p.action === "read" ? s.rawRead() : s.rawPost(p), origin: ORIGIN, version: "t", busyWaitMs: 0,
-    userEmail: req => req.email || "", isWb: () => false, workerOfEmail: e => ROSTER[e] || null,
+    userEmail: req => req.email || "", isWb: () => false, workerOfEmail: e => ROSTER[e] || null, unread: p => !!opt.stateOff && /tt-state/.test(p),
     dataDir: "D", loadJson: p => JSON.parse(files[p] || "{}"), writeJson: (p, o) => { files[p] = JSON.stringify(o); }, secret: "s3", fetch: fetchX, now: () => clock.now, tickMs: 0, googleAuthUrl: "https://g.test/auth" });
   const hit = async (key, email, body, extra) => {
     const out = { status: 200, body: undefined, headers: {}, redirect: null };
@@ -279,6 +279,15 @@ const connect = async (t, email) => {
     await off.hit("POST /api/tt/state", me, { key: "ttDevice", value: "both" });
     off.clock.now += 60000; await off.tick(); await off.tick();
     ok("알림을 꺼 둔 동안 온 메일은 다시 켜도 새 메일로 가지 않는다", off.pushed.length === 0, off.pushed.length);
+
+    // 상태 파일만 못 읽는 동안 — 「PC만」으로 둔 사람에게도 기본값(받기)으로 가던 것
+    const P = n => require("path").join("D", n), state0 = JSON.parse(off.F("tt-state.json")); state0[me].keys.ttDevice = "pc";
+    for (const bad of [false, true]) {
+      const d2 = mk({ stateOff: bad, now: off.clock.now, mails: off.mails.map(m => ({ ...m, unread: false })), files: { ...off.files, [P("tt-state.json")]: bad ? "{}" : JSON.stringify(state0) } });
+      if (!bad) await d2.hit("POST /api/tt/state", me, { key: "ttDevice", value: "both" });
+      await d2.tick(); d2.mails.push({ id: "c1b2c3d6", subject: "[Intranet-영상] 업무 요청>새로 온 것", unread: true }); d2.clock.now += 60000; await d2.tick(); await d2.tick();
+      ok(bad ? "상태 파일을 못 읽는 동안에는 메일 푸시를 보류한다" : "상태 파일을 읽으면 새 메일 푸시가 간다", d2.pushed.length === (bad ? 0 : 1), d2.pushed.length);
+    }
 
     // 다른 구글 계정을 고름 · 다른 사이트가 연결을 시작 · 한 폰 두 계정
     const acct = mk({ mails: [] });
