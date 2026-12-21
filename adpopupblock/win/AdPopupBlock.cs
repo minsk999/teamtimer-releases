@@ -17,14 +17,14 @@ using Microsoft.Win32;
 [assembly: System.Reflection.AssemblyTitle("광고창 차단")]
 [assembly: System.Reflection.AssemblyProduct("AdPopupBlock")]
 [assembly: System.Reflection.AssemblyCompany("ADEF 영상팀")]
-[assembly: System.Reflection.AssemblyVersion("1.2.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.2.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.2.1.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.2.1.0")]
 
 namespace AdPopupBlock
 {
     static class Program
     {
-        public const string AppVersion = "1.2.0";
+        public const string AppVersion = "1.2.1";
         public const string TaskName = "AdPopupBlock";
         const string MutexName = "Local\\AdPopupBlock.Running";
         public const string QuitEventName = "Local\\AdPopupBlock.Quit";
@@ -347,6 +347,8 @@ namespace AdPopupBlock
         {
             tickCount++;
             try { if (Settings.Get("Sandoll")) SandollTick(); } catch (Exception ex) { LogOnce("sandoll", ex); }
+            try { if (Settings.Get("Nateon")) NateonTick(); } catch (Exception ex) { LogOnce("nateon-popup", ex); }
+            foreach (IntPtr h in new List<IntPtr>(closing.Keys)) if (!Native.IsWindow(h)) closing.Remove(h);
             try { kakao.Tick(Settings.Get("KakaoTalk")); } catch (Exception ex) { LogOnce("kakao", ex); }
             try { if (Settings.Get("Design210")) Design210.Tick(dryRun); } catch (Exception ex) { LogOnce("d210", ex); }
             // 네이트온 파일은 30초마다 확인(가볍다)
@@ -386,25 +388,52 @@ namespace AdPopupBlock
                     if (reportedMain.Add(h)) Log.Write("산돌구름: 본창 안에 웹뷰가 보임(닫지 않음) " + cls + " " + Native.SizeOf(h));
                     continue;
                 }
-                DateTime since;
-                if (closing.TryGetValue(h, out since))
+                CloseWindow(h, "산돌구름");
+            }
+        }
+
+        // 네이트온 로그인 팝업: ad_login_popup.xml 의 광고 페이지(rollingad.html, 550x495)를 「네이트온 안내」 창으로 띄운다.
+        // 로그인 때 파일을 새로 받아 곧바로 띄우므로 파일 잠금으로는 늦다(2026-12-21 집 PC 실사례) → 창을 닫는다.
+        // 같은 제목의 진짜 안내를 닫지 않게, 웹 화면이 있고 광고 비율(550:495)인 창만 닫고 나머지는 기록만 한다.
+        void NateonTick()
+        {
+            int[] pids = Native.PidsOf("NateOnMain");
+            if (pids.Length == 0) return;
+            foreach (IntPtr h in Native.TopWindows())
+            {
+                uint pid;
+                Native.GetWindowThreadProcessId(h, out pid);
+                if (Array.IndexOf(pids, (int)pid) < 0 || !Native.IsWindowVisible(h)) continue;
+                if (Native.TitleOf(h) != "네이트온 안내" || !Native.HasWebViewChild(h)) continue;
+                Native.RECT c;
+                if (!Native.GetClientRect(h, out c) || c.B == 0) continue;
+                if (Math.Abs((double)c.R / c.B - 550.0 / 495) > 0.06)
                 {
-                    if ((DateTime.Now - since).TotalMilliseconds > 800)
-                    {
-                        if (!dryRun) Native.ShowWindow(h, 0 /*SW_HIDE*/);
-                        Log.Write("산돌구름 팝업 숨김(닫기 무시됨) " + cls + " " + Native.SizeOf(h));
-                        closing.Remove(h);
-                    }
+                    if (reportedMain.Add(h)) Log.Write("네이트온 안내 창: 광고 비율이 아니라 닫지 않음 " + Native.ClassOf(h) + " 안쪽 " + c.R + "x" + c.B);
                     continue;
                 }
-                Log.Write("산돌구름 팝업 닫음 " + cls + " " + Native.SizeOf(h) + " \"" + Native.TitleOf(h) + "\"" + (dryRun ? " (dry-run)" : ""));
-                if (!dryRun) Native.PostMessage(h, 0x0010 /*WM_CLOSE*/, IntPtr.Zero, IntPtr.Zero);
-                closing[h] = DateTime.Now;
+                CloseWindow(h, "네이트온");
             }
-            // 사라진 창 정리
-            List<IntPtr> gone = new List<IntPtr>();
-            foreach (IntPtr h in closing.Keys) if (!Native.IsWindow(h)) gone.Add(h);
-            foreach (IntPtr h in gone) closing.Remove(h);
+        }
+
+        // 닫기 요청을 보내고, 0.8초 뒤에도 보이면 숨긴다.
+        void CloseWindow(IntPtr h, string label)
+        {
+            string cls = Native.ClassOf(h);
+            DateTime since;
+            if (closing.TryGetValue(h, out since))
+            {
+                if ((DateTime.Now - since).TotalMilliseconds > 800)
+                {
+                    if (!dryRun) Native.ShowWindow(h, 0 /*SW_HIDE*/);
+                    Log.Write(label + " 팝업 숨김(닫기 무시됨) " + cls + " " + Native.SizeOf(h));
+                    closing.Remove(h);
+                }
+                return;
+            }
+            Log.Write(label + " 팝업 닫음 " + cls + " " + Native.SizeOf(h) + " \"" + Native.TitleOf(h) + "\"" + (dryRun ? " (dry-run)" : ""));
+            if (!dryRun) Native.PostMessage(h, 0x0010 /*WM_CLOSE*/, IntPtr.Zero, IntPtr.Zero);
+            closing[h] = DateTime.Now;
         }
     }
 
@@ -798,6 +827,7 @@ namespace AdPopupBlock
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
         [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+        [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr h, out RECT r);
         [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
         [DllImport("user32.dll")] public static extern IntPtr GetParent(IntPtr h);
         [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr h, uint cmd);
@@ -830,7 +860,7 @@ namespace AdPopupBlock
             EnumChildWindows(h, delegate (IntPtr c, IntPtr l)
             {
                 string cls = ClassOf(c);
-                if (cls.StartsWith("Chrome_WidgetWin") || cls == "Chrome_RenderWidgetHostHWND") { found = true; return false; }
+                if (cls.StartsWith("Chrome_WidgetWin") || cls == "Chrome_RenderWidgetHostHWND" || cls == "Internet Explorer_Server") { found = true; return false; }
                 return true;
             }, IntPtr.Zero);
             return found;
