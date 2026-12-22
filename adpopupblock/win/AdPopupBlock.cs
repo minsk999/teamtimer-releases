@@ -1,5 +1,5 @@
 // 광고창 차단 (AdPopupBlock) — Windows
-// 시작할 때 광고 팝업을 띄우는 프로그램 셋(디자인210 FontManager, 산돌구름, 네이트온)의 광고창과
+// 시작할 때 광고 팝업을 띄우는 프로그램 둘(디자인210 FontManager, 산돌구름)의 광고창과
 // 카카오톡 메인 창의 광고를 막는다.
 // 원리는 adpopupblock/README.md 참조. .NET Framework 4.x 기본 컴파일러(C# 5)로 빌드한다 → build.cmd
 using System;
@@ -17,14 +17,14 @@ using Microsoft.Win32;
 [assembly: System.Reflection.AssemblyTitle("광고창 차단")]
 [assembly: System.Reflection.AssemblyProduct("AdPopupBlock")]
 [assembly: System.Reflection.AssemblyCompany("ADEF 영상팀")]
-[assembly: System.Reflection.AssemblyVersion("1.2.1.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.2.1.0")]
+[assembly: System.Reflection.AssemblyVersion("1.2.2.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.2.2.0")]
 
 namespace AdPopupBlock
 {
     static class Program
     {
-        public const string AppVersion = "1.2.1";
+        public const string AppVersion = "1.2.2";
         public const string TaskName = "AdPopupBlock";
         const string MutexName = "Local\\AdPopupBlock.Running";
         public const string QuitEventName = "Local\\AdPopupBlock.Quit";
@@ -152,7 +152,7 @@ namespace AdPopupBlock
             string xml =
 "<?xml version=\"1.0\" encoding=\"UTF-16\"?>\r\n" +
 "<Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">\r\n" +
-"  <RegistrationInfo><Description>광고창 차단 — 디자인210·산돌구름·네이트온 광고 팝업 막기</Description></RegistrationInfo>\r\n" +
+"  <RegistrationInfo><Description>광고창 차단 — 디자인210·산돌구름 광고 팝업 막기</Description></RegistrationInfo>\r\n" +
 "  <Triggers><LogonTrigger><Enabled>true</Enabled><UserId>" + Esc(user) + "</UserId></LogonTrigger></Triggers>\r\n" +
 "  <Principals><Principal id=\"Author\"><UserId>" + Esc(user) + "</UserId><LogonType>InteractiveToken</LogonType><RunLevel>HighestAvailable</RunLevel></Principal></Principals>\r\n" +
 "  <Settings>\r\n" +
@@ -216,7 +216,7 @@ namespace AdPopupBlock
     {
         readonly NotifyIcon tray;
         readonly System.Windows.Forms.Timer timer;
-        readonly ToolStripMenuItem miD210, miSandoll, miNateon, miKakao, miAuto;
+        readonly ToolStripMenuItem miD210, miSandoll, miKakao, miAuto;
         readonly Blocker blocker;
         readonly EventWaitHandle quitEvent;
         readonly RegisteredWaitHandle quitWait;
@@ -235,7 +235,6 @@ namespace AdPopupBlock
             menu.Items.Add(new ToolStripSeparator());
             miD210 = Toggle(menu, "디자인210 FontManager", "Design210");
             miSandoll = Toggle(menu, "산돌구름", "Sandoll");
-            miNateon = Toggle(menu, "네이트온", "Nateon");
             miKakao = Toggle(menu, "카카오톡", "KakaoTalk");
             menu.Items.Add(new ToolStripSeparator());
             miAuto = new ToolStripMenuItem("윈도우 시작 시 자동 실행");
@@ -257,6 +256,7 @@ namespace AdPopupBlock
             tray.Visible = true;
             RefreshMenu();
 
+            try { Nateon.Restore(dryRun); } catch (Exception ex) { Log.Write("네이트온 파일 풀기 오류: " + ex.Message); }
             blocker.Tick();
             timer = new System.Windows.Forms.Timer();
             timer.Interval = 400;
@@ -287,7 +287,6 @@ namespace AdPopupBlock
         {
             miD210.Checked = Settings.Get("Design210");
             miSandoll.Checked = Settings.Get("Sandoll");
-            miNateon.Checked = Settings.Get("Nateon");
             miKakao.Checked = Settings.Get("KakaoTalk");
             bool auto = false;
             try { auto = AutoStart.IsEnabled(); } catch { }
@@ -347,17 +346,13 @@ namespace AdPopupBlock
         {
             tickCount++;
             try { if (Settings.Get("Sandoll")) SandollTick(); } catch (Exception ex) { LogOnce("sandoll", ex); }
-            try { if (Settings.Get("Nateon")) NateonTick(); } catch (Exception ex) { LogOnce("nateon-popup", ex); }
             foreach (IntPtr h in new List<IntPtr>(closing.Keys)) if (!Native.IsWindow(h)) closing.Remove(h);
             try { kakao.Tick(Settings.Get("KakaoTalk")); } catch (Exception ex) { LogOnce("kakao", ex); }
             try { if (Settings.Get("Design210")) Design210.Tick(dryRun); } catch (Exception ex) { LogOnce("d210", ex); }
-            // 네이트온 파일은 30초마다 확인(가볍다)
-            if (tickCount % 75 == 1) { try { if (Settings.Get("Nateon")) Nateon.Ensure(dryRun); } catch (Exception ex) { LogOnce("nateon", ex); } }
         }
 
         public void OnSettingChanged(string key, bool on)
         {
-            if (key == "Nateon" && !on) Nateon.Restore(dryRun);
             if (key == "KakaoTalk" && !on) kakao.Stop();
             tickCount = 0;
         }
@@ -389,30 +384,6 @@ namespace AdPopupBlock
                     continue;
                 }
                 CloseWindow(h, "산돌구름");
-            }
-        }
-
-        // 네이트온 로그인 팝업: ad_login_popup.xml 의 광고 페이지(rollingad.html, 550x495)를 「네이트온 안내」 창으로 띄운다.
-        // 로그인 때 파일을 새로 받아 곧바로 띄우므로 파일 잠금으로는 늦다(2026-12-21 집 PC 실사례) → 창을 닫는다.
-        // 같은 제목의 진짜 안내를 닫지 않게, 웹 화면이 있고 광고 비율(550:495)인 창만 닫고 나머지는 기록만 한다.
-        void NateonTick()
-        {
-            int[] pids = Native.PidsOf("NateOnMain");
-            if (pids.Length == 0) return;
-            foreach (IntPtr h in Native.TopWindows())
-            {
-                uint pid;
-                Native.GetWindowThreadProcessId(h, out pid);
-                if (Array.IndexOf(pids, (int)pid) < 0 || !Native.IsWindowVisible(h)) continue;
-                if (Native.TitleOf(h) != "네이트온 안내" || !Native.HasWebViewChild(h)) continue;
-                Native.RECT c;
-                if (!Native.GetClientRect(h, out c) || c.B == 0) continue;
-                if (Math.Abs((double)c.R / c.B - 550.0 / 495) > 0.06)
-                {
-                    if (reportedMain.Add(h)) Log.Write("네이트온 안내 창: 광고 비율이 아니라 닫지 않음 " + Native.ClassOf(h) + " 안쪽 " + c.R + "x" + c.B);
-                    continue;
-                }
-                CloseWindow(h, "네이트온");
             }
         }
 
@@ -713,9 +684,8 @@ namespace AdPopupBlock
         }
     }
 
-    // 네이트온: 광고는 networkad.nate.com 의 XML 을 %LOCALAPPDATA%\SK Communications\NATEON*\Temp 에 받아서 띄운다.
-    // 로그인 팝업(ad_login_popup.xml)·로그인 토스트(login7.xml)·정각 광고(polling7.xml).
-    // 그 파일을 빈 내용 + 읽기 전용으로 둬 새 광고 설정을 받지 못하게 한다.
+    // 네이트온 차단은 1.2.2 에서 뺐다(켜 두면 네이트온이 멈춤, README 참조).
+    // 예전 판이 비우고 읽기 전용으로 잠가 둔 광고 파일만 시작할 때 지운다 — 네이트온이 새로 받는다.
     static class Nateon
     {
         static readonly string[][] Files = new string[][] {
@@ -735,24 +705,6 @@ namespace AdPopupBlock
             }
         }
 
-        public static void Ensure(bool dryRun)
-        {
-            foreach (string dir in TempDirs())
-            {
-                foreach (string[] f in Files)
-                {
-                    string p = Path.Combine(dir, f[0]);
-                    FileInfo fi = new FileInfo(p);
-                    if (fi.Exists && fi.IsReadOnly && fi.Length == Encoding.UTF8.GetByteCount(f[1])) continue;
-                    if (dryRun) { Log.Write("네이트온 광고 파일 잠글 예정: " + p + " (dry-run)"); continue; }
-                    if (fi.Exists && fi.IsReadOnly) fi.IsReadOnly = false;
-                    File.WriteAllText(p, f[1], new UTF8Encoding(false));
-                    new FileInfo(p).IsReadOnly = true;
-                    Log.Write("네이트온 광고 파일 잠금: " + p);
-                }
-            }
-        }
-
         public static void Restore(bool dryRun)
         {
             foreach (string dir in TempDirs())
@@ -761,7 +713,7 @@ namespace AdPopupBlock
                 {
                     string p = Path.Combine(dir, f[0]);
                     FileInfo fi = new FileInfo(p);
-                    if (!fi.Exists) continue;
+                    if (!fi.Exists || !fi.IsReadOnly || File.ReadAllText(p) != f[1]) continue;
                     if (dryRun) { Log.Write("네이트온 광고 파일 풀 예정: " + p + " (dry-run)"); continue; }
                     try { fi.IsReadOnly = false; fi.Delete(); Log.Write("네이트온 광고 파일 풀어 줌: " + p); }
                     catch (Exception ex) { Log.Write("네이트온 광고 파일 풀기 실패: " + p + " " + ex.Message); }
@@ -827,7 +779,6 @@ namespace AdPopupBlock
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
         [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
-        [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr h, out RECT r);
         [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
         [DllImport("user32.dll")] public static extern IntPtr GetParent(IntPtr h);
         [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr h, uint cmd);
