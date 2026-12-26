@@ -17,14 +17,14 @@ using Microsoft.Win32;
 [assembly: System.Reflection.AssemblyTitle("광고창 차단")]
 [assembly: System.Reflection.AssemblyProduct("AdPopupBlock")]
 [assembly: System.Reflection.AssemblyCompany("ADEF 영상팀")]
-[assembly: System.Reflection.AssemblyVersion("1.2.3.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.2.3.0")]
+[assembly: System.Reflection.AssemblyVersion("1.2.4.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.2.4.0")]
 
 namespace AdPopupBlock
 {
     static class Program
     {
-        public const string AppVersion = "1.2.3";
+        public const string AppVersion = "1.2.4";
         public const string TaskName = "AdPopupBlock";
         const string MutexName = "Local\\AdPopupBlock.Running";
         public const string QuitEventName = "Local\\AdPopupBlock.Quit";
@@ -533,7 +533,7 @@ namespace AdPopupBlock
                 // ① 광고 웹뷰를 품은 별도 창(메인 창과 같은 스레드)
                 Native.EnumThreadWindows(mainThread, delegate (IntPtr h, IntPtr l)
                 {
-                    if (h != m && Native.IsWindowVisible(h) && Native.ClassOf(h) == "EVA_Window_Dblclk" && Native.TitleOf(h).Length == 0 && HasAdInside(h))
+                    if (h != m && Native.IsWindowVisible(h) && Native.ClassOf(h) == "EVA_Window_Dblclk" && Native.TitleOf(h).Length == 0 && (HasAdInside(h) || IsAdSlot(h, m, mr)))
                         Hide(h, "광고 창");
                     return true;
                 }, IntPtr.Zero);
@@ -568,6 +568,16 @@ namespace AdPopupBlock
                 return true;
             }, IntPtr.Zero);
             return found;
+        }
+
+        // 광고 웹뷰의 제목은 「AdFit…」 말고 「MOMENT 광고」 등으로도 뜬다(2026-12-26 실측) → 이름을 몰라도 모양으로 알아본다:
+        // 메인 창이 소유하고, 폭이 메인 창과 같고, 메인 창 맨 아래에 붙은 낮은 창이며, 안에 웹뷰가 있다.
+        static bool IsAdSlot(IntPtr h, IntPtr m, Native.RECT mr)
+        {
+            Native.RECT r;
+            if (Native.GetWindow(h, 4 /*GW_OWNER*/) != m || !Native.GetWindowRect(h, out r)) return false;
+            return Math.Abs((r.R - r.L) - (mr.R - mr.L)) <= 16 && Math.Abs(r.B - mr.B) <= 16
+                && r.B - r.T > 0 && (r.B - r.T) * 2 < mr.B - mr.T && Native.HasWebViewChild(h);
         }
 
         static bool HasAdInside(IntPtr h)
