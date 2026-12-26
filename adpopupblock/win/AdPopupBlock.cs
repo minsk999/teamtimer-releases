@@ -17,14 +17,14 @@ using Microsoft.Win32;
 [assembly: System.Reflection.AssemblyTitle("광고창 차단")]
 [assembly: System.Reflection.AssemblyProduct("AdPopupBlock")]
 [assembly: System.Reflection.AssemblyCompany("ADEF 영상팀")]
-[assembly: System.Reflection.AssemblyVersion("1.2.2.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.2.2.0")]
+[assembly: System.Reflection.AssemblyVersion("1.2.3.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.2.3.0")]
 
 namespace AdPopupBlock
 {
     static class Program
     {
-        public const string AppVersion = "1.2.2";
+        public const string AppVersion = "1.2.3";
         public const string TaskName = "AdPopupBlock";
         const string MutexName = "Local\\AdPopupBlock.Running";
         public const string QuitEventName = "Local\\AdPopupBlock.Quit";
@@ -457,7 +457,7 @@ namespace AdPopupBlock
                 if (p != 0)
                 {
                     uint flags = Native.WINEVENT_OUTOFCONTEXT | Native.WINEVENT_SKIPOWNPROCESS;
-                    hook = Native.SetWinEventHook(Native.EVENT_OBJECT_SHOW, Native.EVENT_OBJECT_LOCATIONCHANGE, IntPtr.Zero, proc, p, 0, flags);
+                    hook = Native.SetWinEventHook(Native.EVENT_OBJECT_SHOW, Native.EVENT_OBJECT_NAMECHANGE, IntPtr.Zero, proc, p, 0, flags);
                     hookSize = Native.SetWinEventHook(Native.EVENT_SYSTEM_MOVESIZESTART, Native.EVENT_SYSTEM_MOVESIZEEND, IntPtr.Zero, proc, p, 0, flags);
                     Log.Write("카카오톡 감시 시작 (pid " + p + (hook == IntPtr.Zero ? ", 이벤트 훅 실패 — 0.4초 확인만" : "") + ")");
                 }
@@ -487,10 +487,13 @@ namespace AdPopupBlock
             if (ev == Native.EVENT_SYSTEM_MOVESIZEEND) { sizing = false; Schedule(); return; }
             if (sizing) return;
             if (hwnd == IntPtr.Zero || idObject != 0 /*OBJID_WINDOW*/ || idChild != 0) return;
-            if (ev != Native.EVENT_OBJECT_SHOW && ev != Native.EVENT_OBJECT_LOCATIONCHANGE) return;
+            if (ev != Native.EVENT_OBJECT_SHOW && ev != Native.EVENT_OBJECT_LOCATIONCHANGE && ev != Native.EVENT_OBJECT_NAMECHANGE) return;
             // 메인 창 · 그 직속 자식 · 메인 창이 소유한 창(광고 창) · 새로 뜬 최상위 창만 본다(웹뷰 내부 이벤트는 무시)
             IntPtr parent = Native.GetParent(hwnd);
             bool relevant = hwnd == main || (main != IntPtr.Zero && parent == main) || (ev == Native.EVENT_OBJECT_SHOW && parent == IntPtr.Zero);
+            // 광고 창은 먼저 뜨고 안의 웹뷰·광고 제목은 나중에 붙는다 → 그 순간에도 바로 본다(안 보면 다음 0.4초 확인까지 광고가 보인다)
+            if (!relevant && main != IntPtr.Zero && ev != Native.EVENT_OBJECT_LOCATIONCHANGE)
+                relevant = Native.GetParent(Native.GetAncestor(hwnd, 2 /*GA_ROOT*/)) == main;
             if (relevant) Schedule();
         }
 
@@ -782,6 +785,7 @@ namespace AdPopupBlock
         [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
         [DllImport("user32.dll")] public static extern IntPtr GetParent(IntPtr h);
         [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr h, uint cmd);
+        [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr h, uint flags);
         [DllImport("user32.dll")] public static extern bool EnumThreadWindows(uint tid, EnumProc cb, IntPtr l);
         [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr h, int cmd);
         [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
@@ -790,7 +794,7 @@ namespace AdPopupBlock
         public delegate void WinEventProc(IntPtr hHook, uint ev, IntPtr hwnd, int idObject, int idChild, uint thread, uint time);
         [DllImport("user32.dll")] public static extern IntPtr SetWinEventHook(uint evMin, uint evMax, IntPtr hmod, WinEventProc proc, uint pid, uint tid, uint flags);
         [DllImport("user32.dll")] public static extern bool UnhookWinEvent(IntPtr hook);
-        public const uint EVENT_OBJECT_SHOW = 0x8002, EVENT_OBJECT_LOCATIONCHANGE = 0x800B;
+        public const uint EVENT_OBJECT_SHOW = 0x8002, EVENT_OBJECT_LOCATIONCHANGE = 0x800B, EVENT_OBJECT_NAMECHANGE = 0x800C;
         public const uint EVENT_SYSTEM_MOVESIZESTART = 0x000A, EVENT_SYSTEM_MOVESIZEEND = 0x000B;
         public const uint WINEVENT_OUTOFCONTEXT = 0x0000, WINEVENT_SKIPOWNPROCESS = 0x0002;
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
