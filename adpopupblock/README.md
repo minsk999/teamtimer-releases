@@ -9,8 +9,10 @@
 
 | 파일 | 내용 |
 |---|---|
-| `docs/AdPopupBlock-1.2.4-win.zip` | 윈도우판 1.2.4. SHA256 `9629A21A22B56FCBF810926FC064C8A123CB4AF7789EBAC7FD0957C849600A4E`. 안의 exe 는 12-26 회사·집·미니 PC 에 설치한 바로 그 파일(`FD05869903891C075337AD38B72942E817D6381AEB9961D85911A114C7FAA7D2`). csc 빌드는 매번 해시가 달라지니 다시 빌드하면 이 표를 고칠 것. 1.2.3 zip 은 내림. |
+| `docs/AdPopupBlock-1.3.0-win.zip` | 윈도우판 1.3.0. SHA256 `FBDE079E7FE42C5C3B5BA12CA2908CF6EC3337C67BBA74648A4D76D4F643DFF6`. 안의 exe 는 12-26 에 설치·배포한 파일(`A1BC950FA1A69F1C705BD6A58128E53A6EE5AC964BB767B1E0600A57940004F3`). csc 빌드는 매번 해시가 달라지니 다시 빌드하면 아래 두 파일까지 같이 바꿀 것. 1.2.4 zip 은 내림. |
+| `docs/AdPopupBlock-update.txt` · `docs/AdPopupBlock-update.exe` | 자동 업데이트용(「버전 exe해시」 한 줄 + zip 안과 같은 exe). **푸시하는 순간 설치된 1.3.0 이상 전부가 받아 관리자 권한으로 실행한다** — 충분히 시험한 판만 올릴 것. |
 
+**2026-12-26 1.3.0 을 `docs/` 에 올림**(사용자 요청. 자동 업데이트 추가).
 **2026-12-26 1.2.4 를 `docs/` 에 올림**(사용자 요청. 이름이 「MOMENT 광고」인 카카오톡 광고를 못 숨기던 것 수정).
 **2026-12-26 1.2.3 을 `docs/` 에 올림**(사용자 요청. 카카오톡 새 광고창을 바로 숨김 — 가짜 창 시험만 통과, 실제 카카오톡으로는 미검증인 채로).
 **2026-12-22 1.2.2 를 `docs/` 에 올림**(사용자 요청. 네이트온이 멈추는 문제로 네이트온 차단을 뺌).
@@ -25,8 +27,9 @@
 - **관리자 권한(requireAdministrator)** 으로 돈다 — 디자인210 FontManager 가 `requireAdministrator` 라 그 설정 파일이 Program Files 안에 있고,
   관리자 창은 일반 권한 프로그램이 닫을 수도 없다(UIPI).
 - 자동 실행은 HKCU Run 이 아니라 **작업 스케줄러 로그온 작업**(`AdPopupBlock`, 가장 높은 권한, `--autostart`). Run 으로는 관리자 앱이 부팅 때 뜨지 않는다.
-- 트레이 메뉴: 대상별 켜고 끄기 · 윈도우 시작 시 자동 실행 · 기록 보기 · 종료. 설정 `HKCU\Software\AdPopupBlock`(값 없으면 켬).
+- 트레이 메뉴: 대상별 켜고 끄기 · 윈도우 시작 시 자동 실행 · 자동 업데이트 · 기록 보기 · 종료. 설정 `HKCU\Software\AdPopupBlock`(값 없으면 켬).
 - 기록: `%LOCALAPPDATA%\AdPopupBlock\AdPopupBlock.log` (512KB 넘으면 `.1` 로 돌림).
+- 자동 업데이트(1.3.0): 켜고 3분 뒤 + 6시간마다 Pages 의 `AdPopupBlock-update.txt` 를 보고 더 높은 버전이면 exe 를 받아 해시 대조 → `--version` 으로 실행 확인 → 바꿔 끼우고(옛 것은 `.old`) `--after-update` 로 다시 켠다. 실패하면 쓰던 판 그대로, 기록에 `오류(update)`. 다시 켜진 프로세스는 작업 스케줄러 밖이라 `Stop-ScheduledTask` 로 안 꺼진다(트레이 종료·`--quit`·PID 로).
 - 옵션: `--autostart=on|off`(종료 코드 0 = 성공), `--quit`, `--dry-run`(닫거나 쓰지 않고 기록만), `--version`.
 - 프로세스 찾기: `Process.GetProcessesByName` 은 한 번에 ~10ms(프로세스 550개 기준)라 0.4초마다 두 번 부르면
   대기 CPU 가 ~5% 였다. 1.1.0 부터 최상위 창 목록 + pid→이름 캐시(60초마다 비움)로 찾는다 → ~0.5%.

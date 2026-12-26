@@ -62,6 +62,9 @@ $exe = Join-Path $appDir 'AdPopupBlock.exe'
 if ($LASTEXITCODE -ne 0) { throw "컴파일 실패 ($LASTEXITCODE)" }
 
 Copy-Item (Join-Path $here '사용법.txt') $appDir
+# 자동 업데이트용: 이 둘도 docs/ 에 같이 올려야 설치된 프로그램들이 새 판을 받는다
+Copy-Item $exe (Join-Path $out "AdPopupBlock-update.exe")
+Set-Content (Join-Path $out "AdPopupBlock-update.txt") "$ver $((Get-FileHash $exe -Algorithm SHA256).Hash)" -Encoding ascii
 $zip = Join-Path $out "AdPopupBlock-$ver-win.zip"
 Compress-Archive -Path $appDir -DestinationPath $zip -Force
 "빌드 완료: $zip"

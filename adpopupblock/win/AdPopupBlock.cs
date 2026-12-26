@@ -8,7 +8,9 @@ using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.IO;
+using System.Net;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 using System.Windows.Forms;
@@ -17,14 +19,14 @@ using Microsoft.Win32;
 [assembly: System.Reflection.AssemblyTitle("광고창 차단")]
 [assembly: System.Reflection.AssemblyProduct("AdPopupBlock")]
 [assembly: System.Reflection.AssemblyCompany("ADEF 영상팀")]
-[assembly: System.Reflection.AssemblyVersion("1.2.4.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.2.4.0")]
+[assembly: System.Reflection.AssemblyVersion("1.3.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.3.0.0")]
 
 namespace AdPopupBlock
 {
     static class Program
     {
-        public const string AppVersion = "1.2.4";
+        public const string AppVersion = "1.3.0";
         public const string TaskName = "AdPopupBlock";
         const string MutexName = "Local\\AdPopupBlock.Running";
         public const string QuitEventName = "Local\\AdPopupBlock.Quit";
@@ -65,6 +67,11 @@ namespace AdPopupBlock
             bool created;
             using (Mutex m = new Mutex(true, MutexName, out created))
             {
+                // 업데이트로 다시 켜진 경우: 옛 판이 끝나기를 기다렸다가 이어받는다
+                if (!created && HasArg(args, "--after-update"))
+                {
+                    try { created = m.WaitOne(20000); } catch (AbandonedMutexException) { created = true; }
+                }
                 if (!created)
                 {
                     if (!HasArg(args, "--autostart"))
@@ -211,13 +218,65 @@ namespace AdPopupBlock
         }
     }
 
+    // ───────────────────────── 자동 업데이트 ─────────────────────────
+    // 설명서 사이트(GitHub Pages)의 AdPopupBlock-update.txt(「버전 exe해시」)를 보고 새 판이면 exe 를 받아 바꿔 끼운다.
+    // GitHub Releases 는 쓰지 않는다(작업 타이머의 업데이트 배너가 고장 난다, README).
+    static class Update
+    {
+        const string Site = "https://minsk999.github.io/teamtimer-releases/";
+
+        // 새 판으로 바꿔 끼웠으면 true. 어느 단계든 실패하면 예외 — 쓰던 exe 는 그대로 남는다.
+        public static bool Apply()
+        {
+            ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072;   // TLS 1.2
+            string[] info = Encoding.ASCII.GetString(Get("AdPopupBlock-update.txt")).Split(new char[] { ' ', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+            Version ver;
+            if (info.Length != 2 || !Version.TryParse(info[0], out ver)) throw new Exception("업데이트 정보를 읽을 수 없음");
+            if (ver <= new Version(Program.AppVersion)) return false;
+
+            byte[] data = Get("AdPopupBlock-update.exe");
+            string hash;
+            using (SHA256 sha = SHA256.Create()) hash = BitConverter.ToString(sha.ComputeHash(data)).Replace("-", "");
+            if (!hash.Equals(info[1], StringComparison.OrdinalIgnoreCase)) throw new Exception("v" + ver + " 파일 해시가 다름");
+
+            string exe = Application.ExecutablePath, fresh = exe + ".new.exe", old = exe + ".old";
+            File.WriteAllBytes(fresh, data);
+            if (VersionOf(fresh) != info[0]) { File.Delete(fresh); throw new Exception("v" + ver + " 이 실행되지 않음"); }
+            File.Delete(old);
+            File.Move(exe, old);   // 실행 중인 exe 도 이름은 바꿀 수 있다
+            try { File.Move(fresh, exe); }
+            catch { File.Move(old, exe); throw; }
+            Log.Write("업데이트 v" + Program.AppVersion + " → v" + ver);
+            return true;
+        }
+
+        static byte[] Get(string file)
+        {
+            using (WebClient wc = new WebClient()) return wc.DownloadData(Site + file + "?t=" + DateTime.UtcNow.Ticks);
+        }
+
+        // 새 exe 가 이 PC 에서 정말 실행되는지 확인한다
+        static string VersionOf(string exe)
+        {
+            ProcessStartInfo psi = new ProcessStartInfo(exe, "--version");
+            psi.UseShellExecute = false;
+            psi.RedirectStandardOutput = true;
+            using (Process p = Process.Start(psi))
+            {
+                if (!p.WaitForExit(15000)) { p.Kill(); p.WaitForExit(); return ""; }
+                return p.StandardOutput.ReadToEnd().Trim();
+            }
+        }
+    }
+
     // ───────────────────────── 트레이 ─────────────────────────
     class TrayApp : ApplicationContext
     {
         readonly NotifyIcon tray;
         readonly System.Windows.Forms.Timer timer;
-        readonly ToolStripMenuItem miD210, miSandoll, miKakao, miAuto;
+        readonly ToolStripMenuItem miD210, miSandoll, miKakao, miAuto, miUpdate;
         readonly Blocker blocker;
+        readonly System.Threading.Timer updateTimer;
         readonly EventWaitHandle quitEvent;
         readonly RegisteredWaitHandle quitWait;
         readonly SynchronizationContext ui;
@@ -240,6 +299,7 @@ namespace AdPopupBlock
             miAuto = new ToolStripMenuItem("윈도우 시작 시 자동 실행");
             miAuto.Click += delegate { ToggleAutoStart(); };
             menu.Items.Add(miAuto);
+            miUpdate = Toggle(menu, "자동 업데이트", "AutoUpdate");
             ToolStripMenuItem miLog = new ToolStripMenuItem("기록 보기");
             miLog.Click += delegate { OpenLog(); };
             menu.Items.Add(miLog);
@@ -263,8 +323,23 @@ namespace AdPopupBlock
             timer.Tick += delegate { blocker.Tick(); };
             timer.Start();
 
+            // 켜고 3분 뒤, 그 뒤로 6시간마다
+            if (!dryRun) updateTimer = new System.Threading.Timer(delegate { CheckUpdate(); }, null, TimeSpan.FromMinutes(3), TimeSpan.FromHours(6));
+
             quitEvent = new EventWaitHandle(false, EventResetMode.AutoReset, Program.QuitEventName);
             quitWait = ThreadPool.RegisterWaitForSingleObject(quitEvent, delegate { ui.Post(delegate { ExitThread(); }, null); }, null, -1, true);
+        }
+
+        void CheckUpdate()
+        {
+            try
+            {
+                if (!Settings.Get("AutoUpdate") || !Update.Apply()) return;
+                updateTimer.Dispose();
+                Process.Start(Application.ExecutablePath, "--after-update");
+                ui.Post(delegate { ExitThread(); }, null);
+            }
+            catch (Exception ex) { ui.Post(delegate { blocker.LogOnce("update", ex); }, null); }
         }
 
         ToolStripMenuItem Toggle(ContextMenuStrip menu, string text, string key)
@@ -275,7 +350,7 @@ namespace AdPopupBlock
             {
                 bool on = !Settings.Get(key);
                 Settings.Set(key, on);
-                Log.Write(text + (on ? " 차단 켬" : " 차단 끔"));
+                Log.Write(text + (key == "AutoUpdate" ? "" : " 차단") + (on ? " 켬" : " 끔"));
                 blocker.OnSettingChanged(key, on);
                 RefreshMenu();
             };
@@ -288,6 +363,7 @@ namespace AdPopupBlock
             miD210.Checked = Settings.Get("Design210");
             miSandoll.Checked = Settings.Get("Sandoll");
             miKakao.Checked = Settings.Get("KakaoTalk");
+            miUpdate.Checked = Settings.Get("AutoUpdate");
             bool auto = false;
             try { auto = AutoStart.IsEnabled(); } catch { }
             miAuto.Checked = auto;
