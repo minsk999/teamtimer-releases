@@ -1,6 +1,6 @@
 # 크롬 탭 휠 (ChromeTabWheel)
 
-크롬 탭 줄 위에서 마우스 휠을 굴리면 탭이 넘어간다. 휠 위 = 이전 탭, 휠 아래 = 다음 탭.
+크롬(윈도우판은 엣지·어사이드도) 탭 줄 위에서 마우스 휠을 굴리면 탭이 넘어간다. 휠 위 = 이전 탭, 휠 아래 = 다음 탭.
 작업 타이머와는 별개의 작은 도구이고, 같은 설명서 페이지(`docs/index.html` 「01 시작하기」 → 인트라넷 딸깍 아래)에서 배포한다.
 
 ## 배포본 위치 — Releases 를 쓰지 않는다
@@ -10,13 +10,14 @@
 
 | 파일 | 내용 |
 |---|---|
-| `docs/ChromeTabWheel-1.0.0-win.zip` | 윈도우판 1.0.0. SHA256 `F24B0E561BB614588DF6E41AA8DC4D42CD57FA110307068C091D03303059EE86` — 원본 zip(`BA6D6741…`)과 exe 는 같고, `설치 방법.txt` 에서 MouseWheelTabScroll4Chrome 단계만 뺐다(11-18) |
+| `docs/ChromeTabWheel-1.1.0-win.zip` | 윈도우판 1.1.0 (엣지·어사이드 추가). SHA256 `16543145cef9c98d1961475a45c10d041bac33907bd5e7a75307203e405fe5ea` — `win/build.cmd` 로 만든 exe + `설치 방법.txt` |
 | `docs/ChromeTabWheel-1.0.1-mac.zip` | 맥판 1.0.1 (CI 실행 45866664735 의 아티팩트를 받아 커밋 — 검증을 통과한 그 빌드). SHA256 `e7f984242761208bc076fbc62bf4069f7457ed949a6b6a0eafd5b39b1d00db4a` |
 
 ## 윈도우판 (`win/`)
-- 단일 실행 파일(.NET Framework 4.8), 서명 없음. 소스는 `win/src/Program.cs` 하나 — 배포본 1.0.0 을 만든 그대로다(2026-11-27 옮김).
+- 단일 실행 파일(.NET Framework 4.8), 서명 없음. 소스는 `win/src/Program.cs` 하나.
+- **1.1.0(2026-12-29)**: 엣지(`msedge.exe`)·어사이드(`Aside.exe`) 추가 — 허용 실행 파일 목록(`Browsers`)만 늘렸다. 맥판은 아직 크롬만.
 - 빌드: `win\build.cmd` 더블클릭 → `win\bin\ChromeTabWheel.exe`. 윈도우 내장 컴파일러(csc)만 쓴다. 설계 배경·진단 도구는 `win/README.md`.
-- 동작: Raw Input(RIDEV_INPUTSINK)으로 휠을 지켜보기만 하고, 커서가 크롬(`Chrome_WidgetWin_1`, chrome.exe)의
+- 동작: Raw Input(RIDEV_INPUTSINK)으로 휠을 지켜보기만 하고, 커서가 크롬·엣지·어사이드 창(`Chrome_WidgetWin_1`)의
   탭 줄(UI Automation `TabStripRegionView`, 세로 탭 제외) 위면 `WM_COMMAND IDC_SELECT_NEXT/PREVIOUS_TAB` 을 보낸다. 포커스를 바꾸지 않는다.
 - 옵션: `--autostart=on|off`(HKCU Run 의 `ChromeTabWheel`, 성공 시 종료 코드 0), `--quit`, `--debug`, `--dry-run`, `--no-input`.
 - 예전 프로그램 MouseWheelTabScroll4Chrome 과 같이 돌면 탭이 두 칸씩 넘어간다. 그 프로그램은 사용자 본인만 써서 설명서에는 안내하지 않는다(2026-11-18 사용자 지시).

@@ -10,7 +10,7 @@
 
 ## 어떻게 판정하나
 
-1. 마우스 아래의 최상위 창이 `chrome.exe` 의 `Chrome_WidgetWin_1` 창인지 확인합니다.
+1. 마우스 아래의 최상위 창이 크롬(`chrome.exe`)·엣지(`msedge.exe`)·어사이드(`Aside.exe`)의 `Chrome_WidgetWin_1` 창인지 확인합니다.
    (Claude·ChatGPT·Eagle·디스코드 같은 일렉트론 앱은 창 클래스가 같아도 프로세스가 달라 제외)
 2. 마우스 아래가 페이지 본문(별도 자식 창 `Chrome_RenderWidgetHostHWND`)이면 거기서 끝 — 크롬에 아무것도 묻지 않습니다.
 3. 크롬에 UI Automation 으로 **탭 줄 영역의 실제 사각형**(`…TabStripRegionView`)을 물어, 커서가 그 안일 때만 전환합니다.
@@ -72,4 +72,5 @@ If (ypos < 45 and InStr(class,"Chrome_WidgetWin"))
   크롬 업데이트 뒤 전환이 안 되면 여기부터 의심합니다.
 - 탭 줄 영역 이름이 크롬 157 에서 `HorizontalTabStripRegionViewOld` 입니다. 이름에 `TabStripRegionView` 가 들어 있고
   `Vertical` 이 없는 요소를 찾으므로 이름이 조금 바뀌어도 따라갑니다. 세로 탭 모드에서는 동작하지 않습니다(목록 스크롤과 충돌).
-- 크롬 외 브라우저(엣지 등)는 대상이 아닙니다.
+- 대상은 크롬·엣지·어사이드입니다(1.1.0~). 크롬 엔진 브라우저를 더하려면 `Program.cs` 의 `Browsers` 에 실행 파일 이름을 넣고,
+  `tools\probe.cs` 의 `tabs`(탭 줄이 잡히는지)·`cmd`(34016 으로 넘어가는지)로 먼저 확인합니다. 파이어폭스는 구조가 달라 이 방식으로는 안 됩니다.

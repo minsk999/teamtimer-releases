@@ -1,5 +1,5 @@
 // 크롬 탭 휠 (ChromeTabWheel)
-// 크롬 창의 "탭 줄" 위에서 마우스 휠을 굴리면 이전/다음 탭으로 넘긴다.
+// 크롬·엣지·어사이드 창의 "탭 줄" 위에서 마우스 휠을 굴리면 이전/다음 탭으로 넘긴다.
 //
 // 설계 요점
 //  - 입력은 Raw Input 으로 "듣기만" 한다. 훅이 아니라서 휠 입력을 지연시키거나 삼키지 않는다.
@@ -23,7 +23,7 @@ namespace ChromeTabWheel
 {
     static class Program
     {
-        public const string Version = "1.0.0";
+        public const string Version = "1.1.0";
         public const string AppName = "ChromeTabWheel";
         // 숨은 창의 제목 — 실행 중인 인스턴스를 찾는 열쇠(--quit, 중복 실행 방지)
         public const string HiddenTitle = "ChromeTabWheel.Hidden.7c1f2a";
@@ -202,11 +202,13 @@ namespace ChromeTabWheel
         // 크롬 내부 명령 번호(chrome/app/chrome_command_ids.h). 2009년 이래 고정값.
         const int IDC_SELECT_NEXT_TAB = 34016, IDC_SELECT_PREVIOUS_TAB = 34017;
         const string ChromeTopClass = "Chrome_WidgetWin_1";
+        // 대상 브라우저. 크롬 엔진이라 창 클래스·탭 줄 이름(…TabStripRegionView)·명령 번호가 같다(2026-12-29 엣지 159·어사이드 2.0 에서 확인).
+        static readonly HashSet<string> Browsers = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "chrome.exe", "msedge.exe", "Aside.exe" };
         const int WheelNotch = 120;
 
         struct Ev { public int X, Y, Delta, Tick; }
         sealed class Strip { public Native.RECT Win; public bool Has; public Native.RECT Rect; public int Tick; }
-        sealed class Proc { public uint Pid; public bool IsChrome; }
+        sealed class Proc { public uint Pid; public bool IsBrowser; }
 
         readonly object gate = new object();
         readonly Queue<Ev> queue = new Queue<Ev>();
@@ -272,7 +274,7 @@ namespace ChromeTabWheel
             if (Native.ClassOf(root) != ChromeTopClass) { Skip("크롬 창 아님", e); return; }
             // ② 페이지 본문은 별도의 자식 창이다 → 본문 위의 휠은 여기서 끝(크롬에 아무것도 묻지 않는다)
             if (leaf != root && Native.ClassOf(leaf) != "Intermediate D3D Window") { Skip("페이지 본문", e); return; }
-            if (!IsChrome(root)) { Skip("chrome.exe 아님", e); return; }
+            if (!IsBrowser(root)) { Skip("대상 브라우저 아님", e); return; }
 
             // ③ 크롬이 알려 준 탭 줄 사각형 안인가
             Native.RECT strip;
@@ -294,11 +296,11 @@ namespace ChromeTabWheel
                     : string.Format("전환 ({0},{1}) d={2} : {3} x{4} hwnd={5}{6}", e.X, e.Y, e.Delta, steps > 0 ? "이전" : "다음", n, (long)root, Program.DryRun ? " (dry-run: 명령 안 보냄)" : ""));
         }
 
-        bool IsChrome(IntPtr root)
+        bool IsBrowser(IntPtr root)
         {
             uint pid; Native.GetWindowThreadProcessId(root, out pid);
             Proc p;
-            if (procs.TryGetValue(root, out p) && p.Pid == pid) return p.IsChrome;
+            if (procs.TryGetValue(root, out p) && p.Pid == pid) return p.IsBrowser;
             if (procs.Count > 64) procs.Clear();
             p = new Proc(); p.Pid = pid;
             IntPtr h = Native.OpenProcess(Native.PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
@@ -306,11 +308,11 @@ namespace ChromeTabWheel
             {
                 StringBuilder sb = new StringBuilder(1024); int len = sb.Capacity;
                 if (Native.QueryFullProcessImageName(h, 0, sb, ref len))
-                    p.IsChrome = string.Equals(Path.GetFileName(sb.ToString()), "chrome.exe", StringComparison.OrdinalIgnoreCase);
+                    p.IsBrowser = Browsers.Contains(Path.GetFileName(sb.ToString()));
                 Native.CloseHandle(h);
             }
             procs[root] = p;
-            return p.IsChrome;
+            return p.IsBrowser;
         }
 
         bool TryGetStrip(IntPtr root, out Native.RECT rect)
